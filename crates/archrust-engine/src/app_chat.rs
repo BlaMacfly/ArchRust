@@ -409,6 +409,19 @@ impl App {
         self.addons.fire_event_str(event, &[message, from, "", "", from]);
     }
 
+    /// Ligne du canal SYSTEM de la discussion (FUN_140515040) : en-tête `Chat_System_Header`, couleur `SYSTEM_CHAT2`,
+    /// puis des morceaux de couleur propre (`0xRRGGBB`) ou de celle du canal.
+    pub(super) fn push_system_chat(&mut self, parts: &[(&str, Option<u32>)]) {
+        let assets = self.assets.clone();
+        let header = crate::hud::ui_message(&mut self.hud, &assets, "Chat_System_Header");
+        let base = self.chat.color(&assets, "SYSTEM_CHAT2");
+        let mut line = tint(&format!("{header} "), base);
+        for (text, color) in parts {
+            line.push_str(&tint(text, color.unwrap_or(base)));
+        }
+        self.ui.push_chat_in(0x10, line);
+    }
+
     /// Paquet AgpmChannel reçu.
     pub(super) fn on_channel_event(&mut self, ev: ChannelEvent) {
         let assets = self.assets.clone();

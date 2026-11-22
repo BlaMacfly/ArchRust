@@ -12,8 +12,9 @@
 //! * **Clic** (FUN_140511500, genre 1) : objet déjà reçu (FUN_1407a5c20) → son infobulle (FUN_1407a5e50) ;
 //!   sinon AGPMITEM op 31 genre 8 (FUN_1407a5f60 → FUN_140649610), l'infobulle venant avec l'op 32.
 //!
-//! Archonia met aussi le lien dans « Gained <C%u><ITEM::…><C16777215> » (FUN_1407a5fe0, FUN_1406ff780) ;
-//! ArchRust compose ses messages de butin avec l'[EventMap] et ne les lie pas.
+//! Archonia met aussi le lien dans « Gained <C%u><ITEM::…><C16777215> Item » au ramassage d'un objet qui ne
+//! s'empile pas (FUN_14053e1f0 → FUN_1407a5fe0, discussion SYSTEM) : ArchRust aussi (`app_combat.rs`). Le message
+//! d'un membre du groupe (« %s has gained … », FUN_1406ff780) n'est pas repris : ArchCore ne l'envoie pas.
 
 /// Balise d'un objet pour la saisie (`<ITEM::%d::%s>`, FUN_140787f20).
 pub fn item_link(iid: i32, name: &str) -> String {

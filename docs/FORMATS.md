@@ -2848,8 +2848,10 @@ Relevé dans Archonia et dans le client de Webzen ; ArchRust garde le protocole 
   d'après FUN_14054da00). À la lecture (FUN_14079c040 → FUN_14079ad60), un morceau `<…>` ou `[…]` qui contient
   `ITEM` devient un bouton `<nom>` au fond `0x400d4ef9` ; IID entre le 1ᵉʳ et le 2ᵉ `::`. Clic (FUN_140511500) :
   objet déjà reçu → infobulle, sinon op 31 genre 8. Autres balises du même lecteur : `MAPPOS::x::y::z::nom`
-  (genre 2) et `[nom]` (genre 3, discussion de guilde), non reprises. Archonia lie aussi ses messages de butin
-  (« Gained <C%u><ITEM::…><C16777215> », FUN_1407a5fe0). Essai : `cargo run -p archrust-netclient --example item_link`.
+  (genre 2) et `[nom]` (genre 3, discussion de guilde), non reprises. Ramassage (FUN_14053e1f0) : or →
+  `Item_SuccessPickupMoney` de l'[EventMap] ; objet → discussion SYSTEM (FUN_1407a5fe0) : empilable « Gained nom
+  N Item(s) » (sysstr 350), sinon « Gained <C couleur><ITEM::IID::nom + N [a/b]><C16777215> Item » (sysstr 351),
+  lien compris ; ArchRust fait de même, couleur prise de son infobulle (Écart : pas les rangs de FUN_1407a5fe0). Essai : `cargo run -p archrust-netclient --example item_link`.
 - **AgpmItem op 7** (retour refusé) : sans effet visible dans les deux clients (abonné vide). **Op 8** : renoncer
   au retour d'un aller-retour (AgcmItem FUN_1406480c0, seulement si le retour est possible) ; ArchCore oublie le
   point et répond op 10. Le client refuse lui-même un parchemin au mort, transformé, en combat ou en zone de PvP

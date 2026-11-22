@@ -71,6 +71,8 @@ pub struct CombatGlue {
     right_press: Option<(f64, f64)>,
     /// Type de personnage par TID (`CharacterDataTable.txt`), lu au premier besoin.
     types: Option<HashMap<i32, u32>>,
+    /// Modèles d'objet empilables (`IsStackable` d'`ItemTemplateAll.ini`), lus au premier ramassage.
+    stackable: Option<HashSet<i32>>,
     /// Bouton « Wanted » de la fenêtre de mort : `Some(actif)` (voir `app_wanted.rs`), clic de la dernière image.
     pub wanted_button: Option<bool>,
     pub wanted_clicked: bool,
@@ -494,16 +496,17 @@ impl App {
                     .map(|l| l.name.clone())
                     .or_else(|| tid.and_then(|t| item_name_for_tid(&self.assets, t)))
                     .unwrap_or_else(|| "l'objet".into());
-                // Messages de l'[EventMap] d'Archonia : Item_SuccessPickupItem / …Money (« Gained {{…ItemPickupName}} »),
-                // Item_FailPickupItem / …Money.
-                if success {
+                // Ramassage (FUN_14053e1f0) : or → [EventMap] `Item_SuccessPickupMoney` ; objet → discussion SYSTEM
+                // (FUN_1407a5fe0, voir `pickup_line`) ; refus → `Item_FailPickupItem` / …Money.
+                if success && gold {
                     let n = count.unwrap_or(1);
-                    let picked = if gold { n.to_string() } else { item_name_for_tid(&self.assets, tid.unwrap_or(0)).unwrap_or(name) };
-                    let template = super::portal_glue::ui_event_text(&self.assets, if gold { "Item_SuccessPickupMoney" } else { "Item_SuccessPickupItem" });
-                    let line = super::guild_glue::fill_braces(&template, &picked);
+                    let template = super::portal_glue::ui_event_text(&self.assets, "Item_SuccessPickupMoney");
+                    let line = super::guild_glue::fill_braces(&template, &n.to_string());
                     self.hud.push_system(&line);
-                    let event = if gold { "CHAT_MSG_MONEY" } else { "CHAT_MSG_LOOT" };
-                    self.addons.fire_event_str(event, &[&line]);
+                    self.addons.fire_event_str("CHAT_MSG_MONEY", &[&line]);
+                } else if success {
+                    let line = self.pickup_line(iid, tid.unwrap_or(0), count.unwrap_or(1), name);
+                    self.addons.fire_event_str("CHAT_MSG_LOOT", &[&line]);
                 } else {
                     let text = super::portal_glue::ui_event_text(&self.assets, if gold { "Item_FailPickupMoney" } else { "Item_FailPickupItem" });
                     self.hud.push_system(&text);
@@ -945,8 +948,64 @@ pub fn panel(
     }
 }
 
+/// Modèles empilables d'`ItemTemplateAll.ini` (colonne `IsStackable`).
+fn stackable_tids(assets: &Assets) -> HashSet<i32> {
+    let Ok(table) = assets.table("ini", "ItemTemplateAll.ini") else { return HashSet::new() };
+    let Some(column) = table.section("").and_then(|h| h.entries.iter().find(|(_, v)| v.eq_ignore_ascii_case("IsStackable")).map(|(k, _)| k.clone())) else {
+        return HashSet::new();
+    };
+    table
+        .sections
+        .iter()
+        .filter(|s| s.get(&column).and_then(|v| v.trim().parse::<f64>().ok()).is_some_and(|v| v != 0.0))
+        .filter_map(|s| s.name.parse().ok())
+        .collect()
+}
+
+/// Morceaux de « Gained … » (FUN_1407a5fe0) : objet empilable `Gained <nom> <n> Item(s)` (sysstr 350) ; sinon
+/// `Gained <C couleur><ITEM::IID::nom + N [a/b]><C blanc> Item` (sysstr 351), nom coloré et lié.
+fn pickup_parts(name: &str, color: Option<u32>, iid: i32, count: i32, stackable: bool, words: (&str, &str)) -> Vec<(String, Option<u32>)> {
+    if stackable {
+        vec![(format!("Gained {name} {count} {}", words.0), None)]
+    } else {
+        vec![("Gained ".into(), None), (crate::chat_links::item_link(iid, name), color), (format!(" {}", words.1), None)]
+    }
+}
+
+impl App {
+    /// Objet ramassé (FUN_1407a5fe0) : ligne SYSTEM de la discussion, objet lié (`chat_links`) sauf s'il s'empile.
+    /// Nom et couleur : première ligne de son infobulle (renforcement et sockets compris), sinon nom du modèle. Écart :
+    /// la couleur suit l'infobulle d'ArchRust (`ITEM_TOOLTIP_COLOR_*`), pas les rangs de FUN_1407a5fe0. Rend le texte
+    /// sans balises, pour les AddOns.
+    fn pickup_line(&mut self, iid: i32, tid: i32, count: i32, fallback: String) -> String {
+        let assets = self.assets.clone();
+        let stackable = self.combat.stackable.get_or_insert_with(|| stackable_tids(&assets)).contains(&tid);
+        let first = self.items.get(&iid).cloned().and_then(|item| self.item_tooltip_lines(&item).into_iter().next());
+        let (name, color) = match first {
+            Some((n, c)) if !n.is_empty() => (n, Some(u32::from_be_bytes([0, c.r(), c.g(), c.b()]))),
+            _ => (item_name_for_tid(&assets, tid).unwrap_or(fallback), None),
+        };
+        let words = (super::npc_glue::sysstr(&assets, 350).unwrap_or_else(|| "Item(s)".into()), super::npc_glue::sysstr(&assets, 351).unwrap_or_else(|| "Item".into()));
+        let parts = pickup_parts(&name, color, iid, count, stackable, (&words.0, &words.1));
+        let refs: Vec<(&str, Option<u32>)> = parts.iter().map(|(t, c)| (t.as_str(), *c)).collect();
+        self.push_system_chat(&refs);
+        crate::chat_links::display(&parts.iter().map(|(t, _)| t.as_str()).collect::<String>())
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn message_de_ramassage() {
+        let p = super::pickup_parts("Épée courte + 5 [2/3]", Some(0xFF_D700), 77, 1, false, ("Item(s)", "Item"));
+        let text: String = p.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(text, "Gained <ITEM::77::Épée courte + 5 [2/3]> Item");
+        assert_eq!(p[1].1, Some(0xFF_D700), "nom coloré");
+        assert_eq!(crate::chat_links::split(&text)[1].iid, Some(77));
+        let p = super::pickup_parts("Small Life Potion", None, 78, 3, true, ("Item(s)", "Item"));
+        assert_eq!(p, vec![("Gained Small Life Potion 3 Item(s)".to_string(), None)]);
+    }
+
     use super::*;
 
     #[test]
