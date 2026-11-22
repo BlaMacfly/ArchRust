@@ -6,9 +6,11 @@
 //! l'IID seul (FUN_1407a5f60 → FUN_140649610). L'op 32 passe au rappel 106 d'AgpmItem (FUN_1401c5fa0) :
 //! l'interface des objets garde l'objet et montre son infobulle. ArchCore ne répond pas pour un objet disparu.
 //!
-//! Choix d'ArchRust : un objet de son propre sac montre son infobulle sans demande (sockets et pierres
-//! compris) ; l'infobulle s'ouvre sous le lien et se ferme au clic suivant ou sur Échap. Un objet d'autrui
-//! n'a que ce que porte l'op 32 (modèle, quantité, options) : ArchCore n'envoie pas ses sockets.
+//! ArchCore fait suivre l'op 32 d'un AGPMITEMCONVERT op 0 (renforcement, sockets, pierres serties) pour un objet
+//! qui en a, comme après l'op 0 d'un objet : l'infobulle montrée est refaite à son arrivée.
+//!
+//! Choix d'ArchRust : un objet de son propre sac montre son infobulle sans demande ; l'infobulle s'ouvre sous
+//! le lien et se ferme au clic suivant ou sur Échap.
 
 use super::App;
 use crate::hud::HudState;
@@ -26,6 +28,8 @@ pub struct ItemInfoGlue {
     waiting: Option<(i32, Pos2)>,
     /// Infobulle montrée : position et lignes.
     shown: Option<(Pos2, Vec<(String, Color32)>)>,
+    /// Objet d'autrui dont l'infobulle est montrée, et version de l'état de conversion à son calcul.
+    shown_foreign: Option<(i32, u64)>,
 }
 
 impl ItemInfoGlue {
@@ -52,6 +56,7 @@ fn record_of(info: &ItemInfo) -> ItemRecord {
 pub fn panel(ctx: &egui::Context, glue: &mut ItemInfoGlue, _hud: &mut HudState) {
     if glue.shown.is_some() && ctx.input(|i| i.pointer.any_pressed() || i.key_pressed(egui::Key::Escape)) {
         glue.shown = None;
+        glue.shown_foreign = None;
     }
     if let Some((at, lines)) = &glue.shown {
         crate::hud::item_tooltip_at(ctx, *at, lines, "");
@@ -86,16 +91,31 @@ impl App {
     }
 
     fn show_item_info(&mut self, iid: i32, at: Pos2) {
+        let mut foreign = None;
         let lines = match (self.hud.item_tips.get(&iid), self.item_info.known.get(&iid)) {
             (Some(tip), _) if self.items.contains_key(&iid) => tip.clone(),
             (_, Some(info)) => {
                 let record = record_of(info);
+                foreign = Some((iid, self.convert.version()));
                 self.item_tooltip_lines(&record)
             }
             (Some(tip), None) => tip.clone(),
             (None, None) => return,
         };
         self.item_info.shown = Some((at, lines));
+        self.item_info.shown_foreign = foreign;
+    }
+
+    /// À chaque image : infobulle d'un objet d'autrui refaite si l'état de conversion a changé depuis son calcul
+    /// (AGPMITEMCONVERT op 0 qui suit l'op 32).
+    pub(super) fn item_info_frame(&mut self) {
+        let Some((iid, version)) = self.item_info.shown_foreign else { return };
+        if version == self.convert.version() {
+            return;
+        }
+        if let Some(at) = self.item_info.shown.as_ref().map(|(at, _)| *at) {
+            self.show_item_info(iid, at);
+        }
     }
 }
 

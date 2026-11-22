@@ -1,12 +1,14 @@
 //! Lien d'objet de la discussion contre ArchCore, sans affichage : GmTest crée une épée et chuchote son lien
 //! `<ITEM::IID::nom>` à Second ; Second reçoit le texte intact, demande l'objet (AGPMITEM op 31, genre 8) et
 //! reçoit l'op 32 (IID, TID, genre renvoyé) ; un objet inconnu, puis l'épée détruite, restent sans réponse.
+//! Avec l'IID d'un objet renforcé ou serti de GmTest, Second reçoit aussi son AGPMITEMCONVERT op 0 après l'op 32.
 //!
 //! ```text
-//! cargo run -p archrust-netclient --example item_link -- [hôte[:port]]
+//! cargo run -p archrust-netclient --example item_link -- [hôte[:port]] [IID renforcé]
 //! ```
 //! Par défaut 127.0.0.1:11102, comptes des bases de test gmtest/GmTest (MJ) et test2/Second.
 
+use archrust_netclient::convert::ConvertEvent;
 use archrust_netclient::items::{info_kind, ItemCommand};
 use archrust_netclient::{Command, LoginClient, WorldClient, WorldEvent};
 use std::time::Duration;
@@ -89,6 +91,7 @@ fn is_info(iid: i32) -> impl Fn(&WorldEvent) -> bool {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let hostport = std::env::args().nth(1).unwrap_or_else(|| "127.0.0.1:11102".into());
+    let forged: Option<i32> = std::env::args().nth(2).and_then(|a| a.parse().ok());
     let (host, port) = hostport.split_once(':').map_or((hostport.as_str(), 11102), |(h, p)| (h, p.parse().unwrap_or(11102)));
     let mut a = enter(host, port, "gmtest", "gmtest", "GmTest").await?;
     let mut b = enter(host, port, "test2", "test2", "Second").await?;
@@ -117,6 +120,16 @@ async fn main() -> anyhow::Result<()> {
     let WorldEvent::ItemInfo(info) = ev else { unreachable!() };
     anyhow::ensure!(info.tid == SWORD && info.kind == info_kind::CHAT_LINK, "op 32 : {info:?}");
     println!("  ✓ op 32 : {info:?}");
+
+    if let Some(iid) = forged {
+        println!("\n▶ objet renforcé {iid} : op 32 puis AGPMITEMCONVERT op 0");
+        b.send(Command::Item(ItemCommand::RequestInfo { iid, tid: 0, kind: info_kind::CHAT_LINK })).await;
+        b.expect("op 32 de l'objet renforcé", 5, is_info(iid)).await?;
+        let ev = b.expect("état de conversion", 3, |e| matches!(e, WorldEvent::Convert(ConvertEvent::State(s)) if s.iid == iid)).await?;
+        let WorldEvent::Convert(ConvertEvent::State(state)) = ev else { unreachable!() };
+        anyhow::ensure!(state.level.unwrap_or(0) > 0 || state.sockets.unwrap_or(0) > 0, "état vide : {state:?}");
+        println!("  ✓ {state:?}");
+    }
 
     println!("\n▶ objet inconnu : pas de réponse");
     b.send(Command::Item(ItemCommand::RequestInfo { iid: 999_999_999, tid: 0, kind: info_kind::CHAT_LINK })).await;

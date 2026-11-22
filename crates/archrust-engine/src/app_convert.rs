@@ -535,6 +535,11 @@ pub(super) struct SocketFill {
 }
 
 impl ConvertGlue {
+    /// Compteur des changements d'état (conversion, options) : une infobulle calculée avant est à refaire.
+    pub(super) fn version(&self) -> u64 {
+        self.version
+    }
+
     /// Options d'un objet reçues hors de l'op 0 (op 32 d'un objet d'autrui).
     pub(super) fn set_options(&mut self, iid: i32, options: Vec<u16>) {
         if options.is_empty() {

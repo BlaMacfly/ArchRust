@@ -2840,7 +2840,9 @@ Relevé dans Archonia et dans le client de Webzen ; ArchRust garde le protocole 
   discussion (IID seul ; Archonia FUN_140511500, Webzen 0x70c7f6), genre 4 pour un bouton d'objet d'une fenêtre
   (TID seul, FUN_14088c530). Le serveur répond op 32 : champs de l'op 0 sans place, statut ni propriétaire, genre
   au champ 12 ; le client en garde l'infobulle (rappel 106 d'AgpmItem, FUN_1401c5fa0). ArchCore répond ; ArchRust
-  l'envoie pour les liens d'objet de la discussion (voir ci-dessous).
+  l'envoie pour les liens d'objet de la discussion (voir ci-dessous). Pour un objet renforcé ou serti, ArchCore fait
+  suivre un AGPMITEMCONVERT op 0 (niveau, sockets, TID sertis) : l'op 32 a mis l'objet dans la liste du client
+  (FUN_1401aeba0, FUN_1401af0a0) ; ArchRust refait l'infobulle montrée à son arrivée.
 - **Liens d'objet de la discussion** (relevé du 19 novembre 2026) : Ctrl + clic sur un objet du sac, saisie ouverte,
   ajoute `<ITEM::IID::nom du modèle>` à la saisie (FUN_14053dc90 → FUN_140787f20 ; Ctrl = `DAT_140f8b0a0`/`a4`
   d'après FUN_14054da00). À la lecture (FUN_14079c040 → FUN_14079ad60), un morceau `<…>` ou `[…]` qui contient
@@ -2852,9 +2854,11 @@ Relevé dans Archonia et dans le client de Webzen ; ArchRust garde le protocole 
   au retour d'un aller-retour (AgcmItem FUN_1406480c0, seulement si le retour est possible) ; ArchCore oublie le
   point et répond op 10. Le client refuse lui-même un parchemin au mort, transformé, en combat ou en zone de PvP
   (`Item_TryUseTelScrollOnCombat`, FUN_14053d0b0).
-- **AgpmItem champ 25** (Archonia) : texte `a,b;c,d;…;[x,y,…]` lu par FUN_1401a81c0 (couples entier, entier
-  64 bits ; liste d'entiers entre crochets) et rangé dans l'état de conversion de l'objet ; **champ 26** : identifiant
-  64 bits de l'objet (`+0x58`).
+- **AgpmItem champ 25** (Archonia) : texte `%d,%llu;` × 10 puis `;[liste]` (FUN_1401a7fd0 l'écrit,
+  FUN_1401a81c0 le lit, op 32 comprise) : un couple à `AgpdItem+0x534/0x538`, neuf dans deux tableaux de l'état de
+  conversion (`+0xa0` entiers, `+200` entiers 64 bits), la liste (200 au plus) à `+0x540`. Ajout d'Archonia
+  distinct des sockets d'EP8, sens non établi ; ArchCore ne l'envoie pas. **Champ 26** : identifiant 64 bits de
+  l'objet (`+0x58`).
 - **Fermeture en s'éloignant** (position du joueur à l'ouverture, distance au sol tronquée) : dialogue d'un PNJ
   (FUN_1406cafa0), banque (FUN_1406f7150), portails, raffinage, coiffeur, forge, maîtres de compétences, gacha,
   production, guilde : **150** ; réparation (FUN_140651e50) : **100** ; deux fenêtres non rattachées avec certitude (près du calendrier et de la

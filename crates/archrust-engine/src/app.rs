@@ -2711,6 +2711,8 @@ impl App {
         self.npc_frame();
         // Infobulles des objets, fenêtre du forgeron fermée en s'éloignant (voir `app_convert.rs`).
         self.convert_frame();
+        // Infobulle d'un lien d'objet refaite quand l'état de conversion de l'objet arrive (voir `app_iteminfo.rs`).
+        self.item_info_frame();
         // Durabilité : cases, ligne « Repair Cost » des infobulles, réparation fermée en s'éloignant
         // (voir `app_repair.rs`).
         self.repair_frame();
