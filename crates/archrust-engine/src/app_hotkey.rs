@@ -7,7 +7,9 @@
 //! plus loin remplace le premier (`Hotkey=1:16` « Self Quest » est repris en `HotkeyFlag=0` : il n'est pas dans
 //! la liste du jeu). Les actions reconnues sont branchées sur les fonctions d'ArchRust ([`HotkeyAction`]) ; les
 //! ajouts d'Archonia (`CashMallOpenUI` « Chantra Shop », `ItemAutoPickup` « Collect item », `UI_SkillMacro`,
-//! `Raider_ToggleUI`, `ExpandedInventory_UIUpdate`) sont écartés : sans effet et absents de la fenêtre.
+//! `Raider_ToggleUI`, `ExpandedInventory_UIUpdate`) sont écartés : sans effet et absents de la fenêtre ;
+//! `UI_SkillMacro` (`Hotkey=2:50`, Ctrl+M) et Ctrl+Maj+M (« Toggle Skill Macro ») sont traités avant la table par
+//! `app_skillmacro.rs`.
 //! `CInven_UIOpen` « Chantra Bag » ouvre l'inventaire Cash (statut 51, `app_petbag.rs`), sans la boutique. Déplacements (W A S D) : sans action dans l'EventMap, retrouvés par leur couple par
 //! défaut (`0:17`, `0:30`, `0:31`, `0:32`, comme FUN_14054e900).
 //!
@@ -38,8 +40,7 @@
 //! 0x2F op 1, retour à la scène de sélection, voir `app_return_login.rs`), « Options » (`Option_Video`),
 //! « Custom Keys » (`UI_Hotkey`), « Exit Game » (`Quit_Event_Call` → `MainUI_Quit_Question`, boîte oui / non). Titre `LoginGameServerName` : « <monde> » + sysstr 458.
 //!
-//! Commandes propres à ArchRust gardées hors de la table : Espace (ramasser), Ctrl+M (commutateur
-//! d'équipement), console déplacée sur Maj+` (`Hotkey=1:41`, sans action dans l'EventMap) car ` est « Switch
+//! Commandes propres à ArchRust gardées hors de la table : Espace (ramasser), console déplacée sur Maj+` (`Hotkey=1:41`, sans action dans l'EventMap) car ` est « Switch
 //! quick slot up ». F n'attaque plus : c'est « Friends » d'Archonia (attaque au clic droit ou par la barre).
 
 use super::App;

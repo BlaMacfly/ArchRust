@@ -112,6 +112,9 @@ mod auction_glue;
 #[path = "app_itemset.rs"]
 mod itemset_glue;
 
+#[path = "app_skillmacro.rs"]
+mod skillmacro_glue;
+
 #[path = "app_nature.rs"]
 mod nature_glue;
 
@@ -392,6 +395,8 @@ pub struct App {
     auction: auction_glue::AuctionGlue,
     /// Commutateur d'équipement (`UI_SwitchEditor`, `ItemSwitch_*.dat`), voir `app_itemset.rs`.
     itemset: itemset_glue::ItemSetGlue,
+    /// Macros de compétences (`UI_SkillMacro`, `SkillMacro_*.dat`), voir `app_skillmacro.rs`.
+    skillmacro: skillmacro_glue::SkillMacroGlue,
     /// Discussion d'Archonia et salons (`UI_ChatRoom*`), voir `app_chat.rs`.
     chat: chat_glue::ChatGlue,
     /// Coiffeur (`UI_Customizing`) et apparence des personnages, voir `app_customize.rs`.
@@ -574,6 +579,7 @@ impl App {
             ride: Default::default(),
             auction: Default::default(),
             itemset: Default::default(),
+            skillmacro: Default::default(),
             chat: Default::default(),
             customize: Default::default(),
             wanted: Default::default(),
@@ -1493,6 +1499,7 @@ impl App {
                 self.trade_reset();
                 self.auction_reset();
                 self.itemset_reset();
+                self.skillmacro_reset();
             }
             WorldEvent::SelfCharacter {
                 cid,
@@ -1974,6 +1981,7 @@ impl App {
                 self.trade_reset();
                 self.auction_reset();
                 self.itemset_reset();
+                self.skillmacro_reset();
                 self.item_info.reset();
                 log::info!("déconnecté : {why}");
                 self.ui.status = format!("déconnecté : {why}");
@@ -2257,6 +2265,8 @@ impl App {
             // Maison des ventes : /ventes ; commutateur : /commutateur, /switch N, /saveset N.
             _ if self.auction_slash(cmd) => {}
             _ if self.itemset_slash(cmd, arg) => {}
+            // Macros : /macrolog, /macromode (voir `app_skillmacro.rs`).
+            _ if self.skillmacro_slash(cmd) => {}
             // Compétences : /competences, /lancer (voir `app_skills.rs`).
             _ if self.skills_slash(cmd, arg) => {}
             // Groupes : /inviter, /accepter, /refuser, /quittergroupe, /exclure, /chef, /groupe.
@@ -2492,6 +2502,7 @@ impl App {
             closed |= self.mail.close_windows();
             closed |= self.auction.close_windows();
             closed |= self.itemset.close_windows();
+            closed |= self.skillmacro.close_windows();
             for open in [&mut self.ui.show_inventory, &mut self.item_ui.show_character, &mut self.skills.show_book, &mut self.worldmap.open] {
                 closed |= std::mem::take(open);
             }
@@ -2728,6 +2739,8 @@ impl App {
         self.guild_frame();
         // Demandes des fenêtres de compétences, barre du personnage (voir `app_skills.rs`).
         self.skills_frame();
+        // Macros de compétences : fichier, fenêtre, Hold, déroulé (voir `app_skillmacro.rs`).
+        self.skillmacro_frame();
         // Bouton du marchand d'objets : op 9 ou refus (voir `app_auction.rs`).
         self.auction_request();
         // Coiffeur : fermeture en s'éloignant, aperçu, caméra ; avis : bouton de la fenêtre de mort, rang.
@@ -2985,6 +2998,9 @@ impl App {
                 crate::hud::draw_inventory(ctx, &mut self.hud, &self.assets, &mut self.ui.show_inventory, &inventory, &mut item_requests);
                 // Fenêtre du personnage d'Archonia (Character_Status) et demandes sur les objets.
                 crate::hud::draw_character(ctx, &mut self.hud, &self.assets, &mut self.item_ui.show_character, &player_name, &equipped, &mut item_requests);
+                // Macros avant la barre : la barre prend toute charge lâchée hors d'elle (`draw_quickbar`), une compétence
+                // ou une case lâchée sur la grille d'`UI_SkillMacro` doit y arriver d'abord (voir `app_skillmacro.rs`).
+                skillmacro_glue::panel(ctx, &mut self.skillmacro, &mut self.hud, &self.assets, &mut self.ui);
                 // Barre de raccourcis avant les fenêtres d'objets : un objet lâché dessus y reste.
                 skills_glue::panel(ctx, &mut self.skills, &skill_views, &mut self.hud, &self.assets);
                 // Carte du monde (touche M) et clic des MJ sur les cartes (voir `app_worldmap.rs`).
@@ -3446,6 +3462,11 @@ impl ApplicationHandler for App {
                 // Table des touches d'Archonia (`[EventMap]` d'`UI_1024X768.ini`, `Ini/UI_Hotkey.ini`, voir
                 // `app_hotkey.rs`) : saisie d'`UI_Hotkey`, déplacements et fonctions branchées.
                 if let PhysicalKey::Code(code) = event.physical_key {
+                    // Macros d'Archonia d'abord : saisie (« REC », « REC KEYS »), Ctrl+M, Ctrl+Maj+M, raccourcis des
+                    // macros (voir `app_skillmacro.rs`).
+                    if self.skillmacro_key(code, down, event.repeat) {
+                        return;
+                    }
                     if self.hotkey_key(code, down, event.repeat) {
                         return;
                     }
@@ -3461,8 +3482,8 @@ impl ApplicationHandler for App {
                     PhysicalKey::Code(KeyCode::PrintScreen) if !down => self.capture_request(),
                     // Y : actions sociales (`Hotkey=0:21` « Emotes », `CBSocialActionToggleUI`, voir `app_social.rs`).
                     PhysicalKey::Code(KeyCode::KeyY) if down && !event.repeat && self.phase == Phase::InWorld => self.social.toggle(),
-                    // Ctrl+M : `UI_SkillMacro` (`Hotkey=2:50`, ajout d'Archonia), ici le commutateur d'équipement (voir `app_itemset.rs`).
-                    PhysicalKey::Code(KeyCode::KeyM) if down && !event.repeat && self.phase == Phase::InWorld && self.addon_glue.modifiers.control_key() => self.itemset.toggle(),
+                    // Ctrl+M : `UI_SkillMacro` (`Hotkey=2:50`), traité par `skillmacro_key` ; son onglet « Switch » ouvre le
+                    // commutateur d'équipement (voir `app_skillmacro.rs`, `app_itemset.rs`).
                     // Maj+` : console d'ArchRust (` est « Switch quick slot up », `Hotkey=0:41` ; `1:41` est libre).
                     PhysicalKey::Code(KeyCode::Backquote) if down && !event.repeat && self.addon_glue.modifiers.shift_key() => {
                         self.ui.console_open = !self.ui.console_open

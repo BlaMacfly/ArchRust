@@ -109,6 +109,10 @@ pub use auction_ui::{draw_auction, draw_create_sale, draw_sales_box, AuctionSort
 mod itemset_ui;
 pub use itemset_ui::{draw_switch_editor, SwitchUi, SwitchView};
 
+#[path = "hud_skillmacro.rs"]
+mod skillmacro_ui;
+pub use skillmacro_ui::{draw_macro_mini_button, draw_skill_macro, MacroCell, MacroUi, MacroView, MACRO_CELLS, MACRO_ROWS};
+
 #[path = "hud_chat.rs"]
 mod chat_ui;
 pub use chat_ui::{draw_chat_menu, draw_chat_room, draw_create_room, draw_invite_received, draw_prompt, draw_tab_option, ChatMenuAction, ChatRoomUi, ChatRoomView, TabOptionUi};
@@ -666,6 +670,7 @@ impl HudState {
                 .chain(trade_ui::TRADE_WINDOWS.iter())
                 .chain(auction_ui::AUCTION_WINDOWS.iter())
                 .chain(itemset_ui::ITEMSET_WINDOWS.iter())
+                .chain(skillmacro_ui::SKILLMACRO_WINDOWS.iter())
                 .chain(chat_ui::CHAT_WINDOWS.iter())
                 .chain(customize_ui::CUSTOMIZE_WINDOWS.iter())
                 .chain(wanted_ui::WANTED_WINDOWS.iter())

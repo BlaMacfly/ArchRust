@@ -16,7 +16,7 @@
 //!
 //! Écarts : le fichier est rangé dans `saved-variables/` (pas `ini\`) ; le raccourci y est noté en code de
 //! touche Windows (VK) avec les modificateurs en bits 16-18 (Maj, Ctrl, Alt), le codage d'Archonia n'étant pas
-//! relevé ; l'onglet « Macros » (`UI_SkillMacro`) n'existe pas encore dans ArchRust ; les anciens raccourcis
+//! relevé ; l'onglet « Macros » ouvre `UI_SkillMacro` (`app_skillmacro.rs`) ; les anciens raccourcis
 //! `CBItemSetSlotN` / `CBItemSetSlotNSave` (sans contrôle dans l'ini) passent par `/switch N` et `/saveset N`.
 
 use super::App;
@@ -245,6 +245,8 @@ pub struct ItemSetGlue {
     /// Personnage dont le fichier est chargé.
     owner: Option<String>,
     pending: Option<Pending>,
+    /// Onglet « Macros » cliqué : `UI_SkillMacro` à ouvrir (lu par `app_skillmacro.rs`).
+    pub open_macros: bool,
 }
 
 impl ItemSetGlue {
@@ -388,7 +390,11 @@ pub fn panel(ctx: &egui::Context, glue: &mut ItemSetGlue, items: &HashMap<i32, I
                 SwitchUi::Close => {
                     glue.close_windows();
                 }
-                SwitchUi::Macros => log::info!("commutateur : onglet « Macros » (UI_SkillMacro) absent d'ArchRust"),
+                // Onglet « Macros » : `UI_SkillMacro` (voir `app_skillmacro.rs`).
+                SwitchUi::Macros => {
+                    glue.close_windows();
+                    glue.open_macros = true;
+                }
                 SwitchUi::NextProfile => {
                     glue.current = (p + 1) % PROFILES;
                     glue.selected = None;

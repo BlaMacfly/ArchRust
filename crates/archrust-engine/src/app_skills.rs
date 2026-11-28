@@ -897,12 +897,33 @@ impl App {
 
     /// `FUN_14069a0c0` : `at`, point cliqué d'une compétence au sol (voir `app_groundcast.rs`), le joueur pour cible.
     pub(super) fn skills_cast_at(&mut self, tid: i32, at: Option<[f32; 3]>) {
-        if self.skills.cast_until.is_some_and(|until| Instant::now() < until) { return; }
+        self.skills_cast_checked(tid, at, false);
+    }
+
+    /// Macros (`app_skillmacro.rs`) : compétence `tid` connue et rechargée, sans incantation en cours.
+    pub(super) fn skills_ready(&self, tid: i32) -> bool {
+        !self.skills.cast_until.is_some_and(|until| Instant::now() < until) && self.skills.id_of(tid).is_some_and(|id| self.skills.cooldown(id) <= 0.0)
+    }
+
+    /// Macros (`app_skillmacro.rs`, `FUN_14069a010`) : même chemin que la barre, attaque forcée si `forced` ;
+    /// vrai si la commande est envoyée.
+    pub(super) fn skills_try_cast(&mut self, tid: i32, forced: bool) -> bool {
+        self.skills_cast_checked(tid, None, forced)
+    }
+
+    /// Macros : raccourci d'une case de la barre (glissée sur la grille d'`UI_SkillMacro`).
+    pub(super) fn skills_slot(&self, slot: usize) -> Option<Shortcut> {
+        self.skills.slots.get(slot).copied().flatten()
+    }
+
+    /// Lancement : vrai si la commande est envoyée (`force` : attaque forcée même sans Ctrl).
+    fn skills_cast_checked(&mut self, tid: i32, at: Option<[f32; 3]>, force: bool) -> bool {
+        if self.skills.cast_until.is_some_and(|until| Instant::now() < until) { return false; }
         let assets = self.assets.clone();
         let name = self.skills.name(&assets, tid);
         let Some(id) = self.skills.id_of(tid) else {
             log::debug!("compétence {name} inconnue : rien n'est lancé");
-            return;
+            return false;
         };
         // Compétence au sol, première demande : repère sous le curseur, rien n'est vérifié ni envoyé.
         let level = self.skills.known.get(&id).map_or(1, |(_, l)| *l);
@@ -912,7 +933,7 @@ impl App {
         if ground {
             if self.ground_cast.pending.is_none() {
                 self.groundcast_begin(tid, area);
-                return;
+                return false;
             }
             if let Some(p) = at {
                 self.ground_cast.last_pos = p;
@@ -920,43 +941,44 @@ impl App {
         }
         self.ground_cast.pending = None;
         if self.skills.cooldown(id) > 0.0 {
-            return;
+            return false;
         }
-        let Some(me) = self.player.as_ref().map(|p| p.cid) else { return };
+        let Some(me) = self.player.as_ref().map(|p| p.cid) else { return false };
         // Compétences d'évolution du Dragon Scion (`target` 100 de SKILL_SPEC) : sur soi, quelle que soit la cible.
         let target = if at.is_some() || self.morph_is_evolution_skill(tid) { me } else { self.addons.target_cid().unwrap_or(me) };
         // Métamorphosé : aucune compétence, sauf pour l'ArchLord (voir `app_morph.rs`).
         if !self.morph_allows_skill(tid) {
-            return;
+            return false;
         }
         // Compétence sur un ennemi : pas sur une cible métamorphosée ni attaquable ni ciblable (forme animale).
         if !self.morph_allows_skill_target(tid, target) {
-            return;
+            return false;
         }
         // Compétence d'ArchLord (`skill_type` 9) : réservée à l'ArchLord (`FUN_1402fa5c0`, voir `app_archlord.rs`).
         if self.skills.tables(&assets).by_tid.get(&tid).is_some_and(|d| d.kind == 9) && !self.archlord_is_me() {
             log::info!("compétence {tid} ({name}) : réservée à l'ArchLord, non envoyée");
-            return;
+            return false;
         }
         // À cheval : `auto_attack` seulement (voir `app_ride.rs`).
         if !self.ride_allows_skill(tid) {
-            return;
+            return false;
         }
         // Compétences de production (AgcmProductMed) : contrôles de la récolte, ou fenêtre de fabrication
         // sans envoi pour la cuisine et l'alchimie (voir `app_product.rs`).
         if !self.product_before_cast(tid, id, target) {
-            return;
+            return false;
         }
         // Le serveur mène la marche jusqu'à portée : pas d'arrêt du client, qui interromprait.
         self.walking = false;
         // Ctrl : attaque forcée sur un joueur (combat entre joueurs, voir `app_pvp.rs`).
         // Après un clic au sol, jamais d'attaque forcée (`FUN_1404e4080`).
-        let forced = at.is_none() && self.addon_glue.modifiers.control_key();
+        let forced = at.is_none() && (force || self.addon_glue.modifiers.control_key());
         if ground {
             send(self.net.as_ref(), SkillCommand::CastGround { id, target, pos: self.ground_cast.last_pos, forced });
         } else {
             send(self.net.as_ref(), SkillCommand::Cast { id, target, forced });
         }
+        true
     }
 
     fn skills_use_slot(&mut self, slot: usize) {
