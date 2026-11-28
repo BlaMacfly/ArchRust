@@ -314,13 +314,14 @@ impl Decor {
     }
 
     /// Objets animés à dessiner à moins de `max_distance` de `eye`.
-    pub fn draw_items(&self, eye: Vec3, max_distance: f32, out: &mut Vec<DrawItem>) {
+    pub fn draw_items(&self, eye: Vec3, max_distance: f32, tint: &crate::objects::ObjectTint, out: &mut Vec<DrawItem>) {
         for (model, world) in self.placed.values().flatten() {
             if world.w_axis.truncate().distance(eye) > max_distance {
                 continue;
             }
+            let ambient = tint.of(world.w_axis.truncate());
             let m = model.lock().unwrap();
-            out.extend(m.pieces().map(|(mesh, local)| DrawItem { mesh: mesh.clone(), model: *world * local, tint: [1.0; 4], character: false }));
+            out.extend(m.pieces().map(|(mesh, local)| DrawItem { mesh: mesh.clone(), model: *world * local, tint: [1.0; 4], ambient, character: false }));
         }
     }
 

@@ -14,8 +14,9 @@
 //! `Party_Base_Dead.png` (texture 4) ; la cible sélectionnée, la texture « c ».
 //!
 //! Écarts : les listes déroulantes d'`UI_PartyOption` (type 5) passent au choix suivant à chaque
-//! clic ; les entrées du menu d'un membre qu'ArchCore ne gère pas encore (échange, guilde,
-//! chuchotement, suivre, ami, ignorer) ne sont pas affichées ; les améliorations des membres
+//! clic ; le menu d'un membre ajoute aux entrées du groupe celles du menu d'un joueur ciblé (échange,
+//! chuchotement, ami, ignorer, invitation de guilde, suivre : `TargetMenuUi`, traitées par `app_buddy.rs`) ; les
+//! améliorations des membres
 //! (grille `CONTROL_26869`) ne sont pas dessinées faute de données.
 
 use super::dialogs_ui::ui_message;
@@ -76,6 +77,8 @@ pub enum PartyUi {
     Invite(String),
     SetItemDivision(i32),
     SetExpType(i32),
+    /// Entrée du menu d'un joueur ciblé choisie dans le menu d'un membre : CID et nom du membre.
+    Member(i32, String, crate::hud::TargetMenuUi),
 }
 
 /// Visage d'un modèle : race (1 humain H, 2 orc O, 3 elfe de lune M, 4 scion D) et classe
@@ -207,13 +210,17 @@ pub fn draw_party(ctx: &egui::Context, hud: &mut HudState, assets: &Assets, view
 #[allow(clippy::too_many_arguments)]
 fn draw_menu(ctx: &egui::Context, hud: &mut HudState, assets: &Assets, view: &PartyFrames, st: &mut PartyUiState, cid: i32, at: Pos2, out: &mut Vec<PartyUi>) {
     let is_me = view.me.as_ref().is_some_and(|m| m.cid == cid);
-    let (name, entries): (&str, Vec<&str>) = if is_me {
+    let (name, mut entries): (&str, Vec<&str>) = if is_me {
         ("UI_SelfCharacterMenu", vec!["CONTROL_29576", "CONTROL_13648"])
     } else if view.i_lead {
         ("UI_TargetCharacterMenu", vec!["CONTROL_1455", "CONTROL_7086", "CONTROL_3250"])
     } else {
         ("UI_TargetCharacterMenu", vec!["CONTROL_3250"])
     };
+    // Entrées du menu d'un joueur ciblé, comme `UI_TargetCharacterMenu` les donne à un membre.
+    if !is_me {
+        entries.extend(MEMBER_TARGET_ENTRIES.iter().map(|(c, _)| *c));
+    }
     let Some(w) = window(hud, assets, name) else { return };
     let layout = Layout::new(ctx.screen_rect());
     let s = layout.scale;
@@ -234,6 +241,12 @@ fn draw_menu(ctx: &egui::Context, hud: &mut HudState, assets: &Assets, view: &Pa
                 }
             }
         });
+    let member = view.others.iter().find(|f| f.cid == cid).map(|f| f.name.clone());
+    if let (Some(c), Some(member)) = (chosen, member) {
+        if let Some((_, action)) = MEMBER_TARGET_ENTRIES.iter().find(|(e, _)| *e == c) {
+            out.push(PartyUi::Member(cid, member, *action));
+        }
+    }
     match chosen {
         Some("CONTROL_29576") => out.push(PartyUi::Leave),
         Some("CONTROL_1455") => out.push(PartyUi::Banish(cid)),
@@ -245,6 +258,16 @@ fn draw_menu(ctx: &egui::Context, hud: &mut HudState, assets: &Assets, view: &Pa
         st.menu = None;
     }
 }
+
+/// Entrées d'`UI_TargetCharacterMenu` ajoutées au menu d'un membre (voir `hud_buddy.rs`) : contrôle et action.
+const MEMBER_TARGET_ENTRIES: [(&str, crate::hud::TargetMenuUi); 6] = [
+    ("CONTROL_32674", crate::hud::TargetMenuUi::Trade),
+    ("CONTROL_23115", crate::hud::TargetMenuUi::Whisper),
+    ("CONTROL_BUDDY", crate::hud::TargetMenuUi::AddFriend),
+    ("CONTROL_BAN", crate::hud::TargetMenuUi::Ignore),
+    ("CONTROL_32451", crate::hud::TargetMenuUi::GuildInvite),
+    ("CONTROL_17535", crate::hud::TargetMenuUi::Follow),
+];
 
 /// Options du groupe (`UI_PartyOption`) : partage du butin et de l'XP (chef seulement), invitation
 /// par nom.

@@ -59,6 +59,8 @@ pub struct PartyGlue {
     pub recall_close_windows: bool,
     /// Exclusion (`PartyConformBanishMember`) ou départ (`PartyConformLeaveParty`) en attente de confirmation.
     confirm: Option<PartyCommand>,
+    /// Entrées du menu d'un joueur choisies sur un membre (CID, nom, action), appliquées par `app_buddy.rs`.
+    pub member_actions: Vec<(i32, String, crate::hud::TargetMenuUi)>,
 }
 
 /// Demande des menus du groupe (`PartyBanishMember` FUN_1405e31c0, `PartyLeaveParty` FUN_1405e3b40) : boîte de
@@ -575,6 +577,7 @@ pub fn panel(
             crate::hud::PartyUi::Invite(name) => commands.push(PartyCommand::Invite { cid: None, name: Some(name) }),
             crate::hud::PartyUi::SetItemDivision(t) => commands.push(PartyCommand::SetItemDivision(t as i8)),
             crate::hud::PartyUi::SetExpType(t) => commands.push(PartyCommand::SetExpType(t as i8)),
+            crate::hud::PartyUi::Member(cid, name, action) => glue.member_actions.push((cid, name, action)),
         }
     }
     for c in commands {

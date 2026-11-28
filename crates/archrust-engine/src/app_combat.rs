@@ -851,7 +851,7 @@ impl App {
         for l in self.combat.ground.values() {
             let pos = Vec3::new(l.item.position.x, l.ground_y.unwrap_or(l.item.position.y), l.item.position.z);
             for (mesh, local) in &l.meshes {
-                out.push(DrawItem { mesh: mesh.clone(), model: Mat4::from_translation(pos) * *local, tint: [1.0; 4], character: false });
+                out.push(DrawItem { mesh: mesh.clone(), model: Mat4::from_translation(pos) * *local, tint: [1.0; 4], ambient: [0.0; 3], character: false });
             }
         }
         out

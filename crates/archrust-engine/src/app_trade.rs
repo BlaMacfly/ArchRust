@@ -90,6 +90,8 @@ pub struct TradeGlue {
     peer_ready: usize,
     /// `UI_PrivateTrade_Money` ouverte, montant saisi.
     money: Option<i64>,
+    /// `UI_PrivateTrade_Cash` ouverte, pièces Chantra saisies.
+    coins: Option<i64>,
     messages: Option<HashMap<String, String>>,
     events: Option<HashMap<String, String>>,
 }
@@ -277,6 +279,8 @@ pub struct TradeFrame {
     pub me: String,
     /// Or porté (borne de `UI_PrivateTrade_Money`).
     pub carried: i64,
+    /// Pièces Chantra portées (borne de `UI_PrivateTrade_Cash`).
+    pub carried_cash: i64,
     /// Entrée « Trade » du menu du joueur ciblé (`FUN_14053e080`).
     pub menu: bool,
     /// Palier de meurtrier 1 ou plus : demande et acceptation refusées (`FUN_14017c5d0`).
@@ -387,6 +391,7 @@ pub fn panel(
                 send(TradeCommand::Lock);
                 glue.locked = true;
                 glue.money = None;
+                glue.coins = None;
             }
             TradeUi::Unlock => {
                 send(TradeCommand::Unlock);
@@ -402,9 +407,11 @@ pub fn panel(
                 send(TradeCommand::Cancel);
                 glue.peer = None;
                 glue.money = None;
+                glue.coins = None;
                 ui.show_inventory = false;
             }
             TradeUi::Gold => glue.money = Some(0),
+            TradeUi::Coins => glue.coins = Some(0),
             TradeUi::Offer { drag, cell } | TradeUi::OfferEx { drag, cell } => {
                 let ex = matches!(a, TradeUi::OfferEx { .. });
                 let Some(item) = items.get(&drag.iid).filter(|_| !drag.worn && !drag.bank) else { continue };
@@ -438,6 +445,18 @@ pub fn panel(
             None => glue.money = Some(amount),
         }
     }
+    if let Some(mut amount) = glue.coins {
+        match crate::hud::draw_trade_cash(ctx, hud, assets, &mut amount, f.carried_cash) {
+            Some(true) => {
+                if amount > 0 {
+                    send(TradeCommand::Cash(amount.min(f.carried_cash)));
+                }
+                glue.coins = None;
+            }
+            Some(false) => glue.coins = None,
+            None => glue.coins = Some(amount),
+        }
+    }
 }
 
 impl App {
@@ -450,6 +469,7 @@ impl App {
         TradeFrame {
             me,
             carried: self.hud.stats.money.unwrap_or(0),
+            carried_cash: self.hud.stats.cash.unwrap_or(0),
             menu,
             refused: my_level >= MURDERER_REFUSES,
             auction_open: self.auction.board_open(),

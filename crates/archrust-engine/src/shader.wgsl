@@ -31,6 +31,8 @@ struct Instance {
     glow_spec: vec4<f32>,
     glow_ambient: vec4<f32>,
     glow_diffuse: vec4<f32>,
+    // Ambiante ajoutée à celle de la scène (teinte arc-en-ciel des objets du monde à quêtes).
+    extra_ambient: vec4<f32>,
 };
 @group(2) @binding(0) var<uniform> inst: Instance;
 
@@ -120,7 +122,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     let diffuse = max(dot(n, l), 0.0);
     let directional = select(1.0 - globals.ambient.rgb, globals.light_color.rgb, globals.light_color.w > 0.0);
     let points = point_lighting(in.world_pos, n);
-    let light = globals.ambient.rgb + vec3<f32>(diffuse) * directional + points;
+    let light = globals.ambient.rgb + inst.extra_ambient.rgb + vec3<f32>(diffuse) * directional + points;
     // Brouillard linéaire du ciel (FogDistance → FogFarClip), ou léger brouillard par défaut.
     let dist = distance(in.world_pos, globals.camera_pos.xyz);
     let fog = clamp((dist - globals.fog_range.x) / max(globals.fog_range.y - globals.fog_range.x, 1.0), 0.0, globals.fog_range.z);
@@ -129,7 +131,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         // Lueur d'armure, pixel shader `PS` d'`uvAnim.fx` (ps_1_1) : `sat(N·L × diffuse + ambiante)
         // × base`, fondu vers la texture animée par `alpha × poids` (`lrp`), puis `mad_x2` :
         // `2 × (couleur + (N·H)^8 × spéculaire × lumière)`.
-        let lit = clamp(globals.ambient.rgb * inst.glow_ambient.rgb + vec3<f32>(diffuse) * directional * inst.glow_diffuse.rgb + points, vec3<f32>(0.0), vec3<f32>(1.0));
+        let lit = clamp(globals.ambient.rgb * inst.glow_ambient.rgb + inst.extra_ambient.rgb + vec3<f32>(diffuse) * directional * inst.glow_diffuse.rgb + points, vec3<f32>(0.0), vec3<f32>(1.0));
         let base = mix(tex.rgb * in.color.rgb * lit, anim.rgb, clamp(anim.a * inst.glow_v.w, 0.0, 1.0));
         let h = safe_normal(l + safe_normal(globals.camera_pos.xyz - in.world_pos));
         var nh = clamp(dot(n, h), 0.0, 1.0);

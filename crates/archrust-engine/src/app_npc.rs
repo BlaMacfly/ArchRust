@@ -182,6 +182,11 @@ pub struct NpcGlue {
     /// Fenêtres de saisie : achat (IID, quantité), vente (IID), argent (dépôt, montant).
     buy: Option<(i32, i32)>,
     sell: Option<i32>,
+    /// Confirmation de « tout vendre » affichée, par statut du sac : 2 (`NPCTMSG_ConfirmAllInventoryItemSell`), 13
+    /// (`…SubInventoryItemSell`), 15 (`…ChargingInventoryItemSell`).
+    sell_all: Option<i8>,
+    /// Catégories d'enchères de chaque TID (FirstCategory, SecondCategory d'itemdatatable.txt), lues une fois.
+    categories: Option<HashMap<i32, (i32, i32)>>,
     money: Option<(bool, i64)>,
     /// Fenêtre d'achat d'une page de banque (`UI_BuyBank`) ouverte.
     buy_bank: bool,
@@ -209,6 +214,51 @@ const COIN_TYPE: i64 = 6;
 const STATUS_INVENTORY: i8 = 2;
 /// Cases du sac : 4 sacs de 4 × 4.
 const BAG_CELLS: usize = 64;
+
+/// Catégories (FirstCategory, SecondCategory) que « tout vendre » laisse dans le sac (Archonia FUN_1401cc780,
+/// table de 87 paires en 0x140e31bf0) : pierres de prière, montures, pièces des armures de set, matériaux de
+/// Heaven's Hell, de l'Antique et du Purgatoire, lettre de pardon, objets d'événement, armes « Far », etc.
+const SELL_ALL_KEPT: [(i32, i32); 87] = [
+    (80, 306), (80, 307), (80, 308), (90, 716), (101, 187), (101, 186), (101, 188), (101, 193), (101, 194), (101, 190),
+    (101, 191), (101, 189), (61, 2), (1, 560), (10, 570), (101, 192), (20, 604), (20, 606), (20, 605), (20, 603),
+    (20, 602), (20, 601), (20, 608), (20, 609), (20, 607), (70, 715), (70, 735), (20, 621), (101, 195), (65, 3),
+    (85, 720), (33, 721), (33, 722), (33, 723), (33, 724), (33, 725), (33, 726), (33, 727), (33, 728), (33, 729),
+    (33, 730), (200, 756), (200, 757), (200, 758), (200, 759), (200, 760), (200, 761), (200, 762), (200, 763), (200, 764),
+    (200, 765), (200, 766), (200, 767), (200, 768), (200, 769), (200, 770), (200, 771), (1, 562), (10, 572), (1, 561),
+    (10, 571), (1, 563), (10, 573), (1, 564), (10, 574), (95, 709), (95, 710), (95, 711), (80, 309), (85, 447),
+    (65, 3), (30, 611), (30, 612), (30, 613), (30, 614), (30, 615), (30, 616), (30, 618), (30, 617), (30, 619),
+    (85, 448), (30, 620), (85, 775), (95, 717), (80, 310), (135, 422), (85, 315),
+];
+
+/// Catégories d'enchères de chaque TID (colonnes `FirstCategory` / `SecondCategory` d'itemdatatable.txt).
+fn parse_categories(text: &str) -> HashMap<i32, (i32, i32)> {
+    let mut lines = text.lines();
+    let Some(header) = lines.next() else { return HashMap::new() };
+    let cols: Vec<&str> = header.split('\t').map(str::trim).collect();
+    let col = |n: &str| cols.iter().position(|c| c.eq_ignore_ascii_case(n));
+    let (Some(tid), Some(f1), Some(f2)) = (col("TID"), col("FirstCategory"), col("SecondCategory")) else { return HashMap::new() };
+    let num = |cells: &[&str], i: usize| cells.get(i).and_then(|v| v.trim().parse::<f64>().ok()).map(|v| v as i32);
+    lines
+        .filter_map(|l| {
+            let cells: Vec<&str> = l.split('\t').collect();
+            Some((num(&cells, tid)?, (num(&cells, f1).unwrap_or(0), num(&cells, f2).unwrap_or(0))))
+        })
+        .collect()
+}
+
+/// Objets du sac (statut `status` : inventaire, ou sac du familier) que « tout vendre » propose au marchand
+/// (Archonia FUN_1407ba380 et FUN_1407ba520 : sac par sac, ligne par ligne), sans les catégories gardées.
+fn sell_all_items(items: &HashMap<i32, ItemRecord>, categories: &HashMap<i32, (i32, i32)>, status: i8) -> Vec<i32> {
+    let mut bag: Vec<(&[i16; 3], i32)> = items
+        .iter()
+        .filter(|(_, i)| i.status == Some(status))
+        .filter_map(|(iid, i)| Some((i.grid.as_ref()?, i.template_id?, *iid)))
+        .filter(|(_, tid, _)| categories.get(tid).is_none_or(|c| !SELL_ALL_KEPT.contains(c)))
+        .map(|(g, _, iid)| (g, iid))
+        .collect();
+    bag.sort();
+    bag.into_iter().map(|(_, iid)| iid).collect()
+}
 
 /// Lit les colonnes `NPC Charisma Price`, `NPC Shrine Coin`, `ItemType` et `Type` d'itemdatatable.txt.
 pub(super) fn parse_shrine_prices(text: &str) -> ShrinePrices {
@@ -893,6 +943,38 @@ pub fn panel(
     if let Some(text) = glue.info.clone() {
         if crate::hud::info_box(ctx, hud, assets, &text) {
             glue.info = None;
+        }
+    }
+
+    // « Tout vendre » : la confirmation s'affiche toujours, la vente n'a lieu qu'auprès d'un marchand ouvert.
+    item_requests.retain(|r| match *r {
+        ItemUi::SellAll(status) => {
+            glue.sell_all = Some(status);
+            false
+        }
+        _ => true,
+    });
+    if let Some(status) = glue.sell_all {
+        let key = match status {
+            13 => "NPCTMSG_ConfirmAllSubInventoryItemSell",
+            15 => "NPCTMSG_ConfirmAllChargingInventoryItemSell",
+            _ => "NPCTMSG_ConfirmAllInventoryItemSell",
+        };
+        let text = super::portal_glue::ui_event_cached(&mut glue.events, assets, key);
+        match crate::hud::confirm_box(ctx, hud, assets, ("sell-all", status as i32), &text) {
+            Some(true) => {
+                glue.sell_all = None;
+                if let Some(npc) = glue.shop.as_ref().map(|s| s.npc) {
+                    let categories = glue.categories.get_or_insert_with(|| parse_categories(&client_text_in(assets, "ini", "itemdatatable.txt")));
+                    let sold = sell_all_items(items, categories, status);
+                    log::info!("[marchand] tout vendre : {} objet(s) proposé(s) au PNJ {npc}", sold.len());
+                    for iid in sold {
+                        send(net, NpcCommand::Sell { npc, iid });
+                    }
+                }
+            }
+            Some(false) => glue.sell_all = None,
+            None => {}
         }
     }
 
@@ -1583,6 +1665,29 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tout_vendre_garde_les_categories_d_archonia() {
+        let cats = parse_categories("TID\tItemName\tFirstCategory\tSecondCategory\n100\tEpee\t2\t5\n463\tAttack Prayer Stone\t80\t306\n7392\tSmall Recovery Potion\t135\t422\n");
+        assert_eq!(cats.get(&463), Some(&(80, 306)));
+        let item = |id: i32, tid: i32, status: i8, grid: [i16; 3]| {
+            (id, ItemRecord { operation: 0, id, template_id: Some(tid), owner_cid: None, count: Some(1), status: Some(status), grid: Some(grid) })
+        };
+        let items: HashMap<i32, ItemRecord> = [
+            item(1, 100, STATUS_INVENTORY, [1, 0, 0]),
+            item(2, 463, STATUS_INVENTORY, [0, 0, 1]),
+            item(3, 7392, STATUS_INVENTORY, [0, 0, 2]),
+            item(4, 100, STATUS_INVENTORY, [0, 2, 3]),
+            item(5, 100, 3, [0, 0, 0]),
+            item(6, 999, STATUS_INVENTORY, [0, 0, 0]),
+        ]
+        .into_iter()
+        .collect();
+        // Sac par sac, ligne par ligne ; pierre de prière et petite potion gardées, objet porté ignoré.
+        assert_eq!(sell_all_items(&items, &cats, STATUS_INVENTORY), vec![6, 4, 1]);
+        assert_eq!(sell_all_items(&items, &cats, 3), vec![5]);
+        assert_eq!(SELL_ALL_KEPT.len(), 87);
+    }
 
     #[test]
     fn fermeture_en_s_eloignant() {

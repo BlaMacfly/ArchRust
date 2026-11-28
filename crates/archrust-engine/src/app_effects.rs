@@ -238,6 +238,8 @@ pub struct EffectsGlue {
     /// Marques de quête posées (porteur : CID d'un PNJ, ou clé négative d'un objet du monde) → ligne
     /// d'`ee_common_char.txt` (`Q_NEW`, `Q_COMPLETE`, `Q_INCOMPLETE`), voir [`App::effects_quest_mark`].
     quest_marks: HashMap<i32, &'static str>,
+    /// Effets communs de Shrine posés sur un graveur (`app_shrine.rs`), par CID.
+    shrine_marks: HashMap<i32, &'static str>,
 }
 
 /// Amélioration reçue, éventuellement avant que le modèle du porteur soit chargé.
@@ -865,6 +867,29 @@ impl App {
             }
         }
         self.effects.quest_marks.insert(key, mark);
+    }
+
+    /// Effet commun d'un graveur de Shrine (AgcmShrine FUN_140726a00 → FUN_140572400) : rang 0xFF `SHIRINE_VIS`
+    /// (jeu 3520, gravure) ou 0xF7 `SHIRINE` (jeu 3521, occupation) d'`ee_common_char.txt`, joué en permanence sur
+    /// le personnage ; `None` retire ceux qu'il porte (FUN_14056ee70 0xFF et 0xF7).
+    pub(super) fn effects_shrine_mark(&mut self, cid: i32, mark: Option<&'static str>) {
+        let assets = self.assets.clone();
+        let common = self.effects.common.get_or_insert_with(|| load_common(&assets));
+        let gone: Vec<u32> = ["SHIRINE_VIS", "SHIRINE"].iter().filter_map(|n| common.get(*n)).flatten().map(|p| p.eid).collect();
+        let list = mark.and_then(|m| common.get(m)).cloned().unwrap_or_default();
+        self.effects.active.retain(|i| !(i.permanent && gone.contains(&i.eid) && matches!(i.anchor, Anchor::Character(c) if c == cid)));
+        self.effects.shrine_marks.remove(&cid);
+        let Some(mark) = mark else { return };
+        let Some(anchor) = self.effects_anchor_of(cid) else { return };
+        for p in list {
+            let p = self.effects_resolve_node(cid, p);
+            if self.effects_spawn(p, Anchor::Character(cid), anchor) {
+                if let Some(i) = self.effects.active.last_mut() {
+                    i.permanent = true;
+                }
+            }
+        }
+        self.effects.shrine_marks.insert(cid, mark);
     }
 
     /// Porteurs des marques de quête posées.

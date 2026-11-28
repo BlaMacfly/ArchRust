@@ -70,6 +70,36 @@ pub struct QuestObjectGlue {
     pub bar: Option<GatherBar>,
     /// Dernière mise à jour des marques de quête.
     marks_at: Option<Instant>,
+    /// Position des objets qui portent une marque de quête : leur éclairage suit l'arc-en-ciel (`rainbow`).
+    marked: Vec<Vec3>,
+}
+
+/// Couleurs de l'arc-en-ciel des objets à quêtes (FUN_1404c6430 : rouge, orange, jaune, vert, bleu, indigo,
+/// violet ; valeurs exactes non relevées, teintes ordinaires).
+const RAINBOW: [[f32; 3]; 7] = [[1.0, 0.0, 0.0], [1.0, 0.5, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.29, 0.0, 0.51], [0.56, 0.0, 1.0]];
+/// Une couleur toutes les 2,5 s (0,0004 par ms) ; part de l'arc-en-ciel ajoutée à l'ambiante de la scène.
+const RAINBOW_STEP_MS: f32 = 2500.0;
+const RAINBOW_SHARE: f32 = 0.3;
+
+/// Couleur de l'arc-en-ciel au temps `ms` : fondu de chaque couleur vers la suivante, en boucle.
+pub fn rainbow_color(ms: f32) -> [f32; 3] {
+    let t = (ms / RAINBOW_STEP_MS).rem_euclid(RAINBOW.len() as f32);
+    let (i, f) = (t.floor() as usize % RAINBOW.len(), t.fract());
+    let (a, b) = (RAINBOW[i], RAINBOW[(i + 1) % RAINBOW.len()]);
+    [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]
+}
+
+impl QuestObjectGlue {
+    /// Octet de rendu `+0x72` = 3 d'Archonia (FUN_1405720f0 → FUN_1404c75a0) : un objet du monde qui porte une
+    /// marque de quête a l'ambiante de la scène plus 0,3 × la couleur de l'arc-en-ciel.
+    pub fn rainbow(&self) -> crate::objects::ObjectTint {
+        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        if self.marked.is_empty() {
+            return crate::objects::ObjectTint::default();
+        }
+        let c = rainbow_color(START.get_or_init(Instant::now).elapsed().as_secs_f32() * 1000.0);
+        crate::objects::ObjectTint { at: self.marked.clone(), ambient: c.map(|v| v * RAINBOW_SHARE) }
+    }
 }
 
 /// Les marques de quête sont recalculées à ce rythme (Archonia les repose à chaque changement du journal).
@@ -164,6 +194,7 @@ impl App {
         self.quest_objects.marks_at = Some(Instant::now());
         let me = self.player.as_ref().map(|p| p.position);
         let mut keep: HashSet<i32> = HashSet::new();
+        self.quest_objects.marked.clear();
         if let Some(me) = me.filter(|_| self.options.video.effect_levels() != (0, 0, 0, 0)) {
             for (cid, group) in self.quest_npcs_in_view() {
                 let mark = self.quest_group_mark(group);
@@ -174,6 +205,9 @@ impl App {
             let near: Vec<(u32, i32, Placement)> = self.quest_objects.objects.iter().filter(|o| o.placement.position.distance(me) <= reach).map(|o| (o.object, o.group, o.placement.clone())).collect();
             for (object, group, placement) in near {
                 let mark = self.quest_group_mark(group);
+                if mark.is_some() {
+                    self.quest_objects.marked.push(placement.position);
+                }
                 // Haut de la sphère englobante du modèle (sinon 150 au-dessus du pied, comme la visée au clic).
                 let top = self.objects.placed_bounds(&placement).map_or(150.0, |(c, r)| c.y + r - placement.position.y);
                 self.effects_quest_mark(object_key(object), mark, Some((placement.position, top)));
@@ -317,6 +351,16 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn arc_en_ciel() {
+        use super::rainbow_color;
+        assert_eq!(rainbow_color(0.0), [1.0, 0.0, 0.0], "rouge au départ");
+        assert_eq!(rainbow_color(2500.0), [1.0, 0.5, 0.0], "orange après 2,5 s");
+        let mid = rainbow_color(1250.0);
+        assert!((mid[1] - 0.25).abs() < 1e-5, "fondu du rouge à l'orange : {mid:?}");
+        assert_eq!(rainbow_color(7.0 * 2500.0), [1.0, 0.0, 0.0], "boucle après les 7 couleurs");
+    }
+
     use super::*;
 
     /// Clés des objets : négatives et hors de la plage des portails (`app_portal.rs` : −(id 24 bits × 8 + n + 1)).

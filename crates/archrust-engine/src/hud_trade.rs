@@ -18,8 +18,10 @@
 //! * grilles Ex `CONTROL_PT_Grid_Ex` (la sienne, dépôt `PT_MoveItem` : Marvel Scroll of Release, usage 0x23) et
 //!   `CONTROL_PTC_Grid_Ex` (celle de l'autre), une colonne de 3 cases ; objets au statut 14 (`TRADE_OPTION_GRID`).
 //!
-//! Écart : « Coins » inactif (pièces Chantra inconnues d'ArchCore, `UI_PrivateTrade_Cash` non reprise). Les
-//! demandes reviennent au moteur en [`TradeUi`] (voir `app_trade.rs`).
+//! * `UI_PrivateTrade_Cash` : pièces Chantra, montant `CONTROL_PrivateTrade_SendCashEdit`, « Confirm » / « Cancel »
+//!   (`CONTROL_PrivateTrade_SendCashYesButton` / `…CancelButton`), op 26.
+//!
+//! Les demandes reviennent au moteur en [`TradeUi`] (voir `app_trade.rs`).
 
 use super::items_ui::icon as item_icon;
 use super::npc_ui::{frame, window};
@@ -27,7 +29,7 @@ use super::portal_ui::{argb, control_text, state_button, static_text};
 use super::*;
 
 /// Fenêtres de l'échange, chargées avec le HUD.
-pub(super) const TRADE_WINDOWS: [&str; 4] = ["UI_PrivateTrade", "UI_PrivateTradeRequest", "UI_PrivateTradeYesNo", "UI_PrivateTrade_Money"];
+pub(super) const TRADE_WINDOWS: [&str; 5] = ["UI_PrivateTrade", "UI_PrivateTradeRequest", "UI_PrivateTradeYesNo", "UI_PrivateTrade_Money", "UI_PrivateTrade_Cash"];
 /// Lignes et colonnes de la grille d'échange (`CONTROL_PT_Grid` 210 × 158, ArchCore `TRADE_GRID`).
 const GRID_ROWS: i16 = 3;
 const GRID_COLS: i16 = 4;
@@ -80,6 +82,8 @@ pub enum TradeUi {
     Close,
     /// « Gold » : `UI_PrivateTrade_Money`.
     Gold,
+    /// « Coins » : `UI_PrivateTrade_Cash`.
+    Coins,
     /// Objet lâché sur la case `cell` de sa grille d'échange (`PT_MoveItem`).
     Offer { drag: ItemDrag, cell: [i16; 3] },
     /// Objet lâché sur la case `cell` de sa grille Ex (`PT_MoveItem`, `CONTROL_PT_Grid_Ex`).
@@ -214,8 +218,8 @@ pub fn draw_private_trade(ctx: &egui::Context, hud: &mut HudState, assets: &Asse
                 }
                 "CONTROL_PT_Ghelld_Button" | "CONTROL_PrivateTrade_Cash_Button" => {
                     let gold = c.name == "CONTROL_PT_Ghelld_Button";
-                    if state_button(ctx, ui, hud, assets, painter, r, c, static_text(c), font, gold, ("trade-money", gold)).clicked() {
-                        out.push(TradeUi::Gold);
+                    if state_button(ctx, ui, hud, assets, painter, r, c, static_text(c), font, true, ("trade-money", gold)).clicked() {
+                        out.push(if gold { TradeUi::Gold } else { TradeUi::Coins });
                     }
                 }
                 "CONTROL_PT_Cancel_Button" => {
@@ -273,6 +277,30 @@ pub fn draw_trade_money(ctx: &egui::Context, hud: &mut HudState, assets: &Assets
     match out.clicked.as_deref() {
         Some("CONTROL_PT_SendGhelldYesButton") => return Some(true),
         Some("CONTROL_PT_SendGhelldCancelButton" | "CONTROL_11593") => return Some(false),
+        _ => {}
+    }
+    if out.enter {
+        return Some(true);
+    }
+    out.escape.then_some(false)
+}
+
+/// `UI_PrivateTrade_Cash` : pièces Chantra saisies (bornées à celles du joueur) ; `Some(true)` « Confirm » ou Entrée,
+/// `Some(false)` « Cancel », croix ou Échap.
+pub fn draw_trade_cash(ctx: &egui::Context, hud: &mut HudState, assets: &Assets, amount: &mut i64, max: i64) -> Option<bool> {
+    let out = super::dialogs_ui::draw_dialog(ctx, hud, assets, "UI_PrivateTrade_Cash", |ui, hud, painter, c, r, font| {
+        if c.name == "CONTROL_PrivateTrade_SendCashEdit" {
+            if let Some((_, t)) = c.textures.first() {
+                control_image(ctx, hud, assets, painter, r, c.size, t, 1.0);
+            }
+            super::dialogs_ui::number_edit(ui, r, "trade-cash", amount, max, font);
+            return true;
+        }
+        false
+    })?;
+    match out.clicked.as_deref() {
+        Some("CONTROL_PrivateTrade_SendCashYesButton") => return Some(true),
+        Some("CONTROL_PrivateTrade_SendCashCancelButton") => return Some(false),
         _ => {}
     }
     if out.enter {

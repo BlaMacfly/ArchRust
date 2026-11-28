@@ -477,11 +477,13 @@ pub struct Speeds {
     pub fast: bool,
     /// Monté (`AgpmCharacter + 0xbfc`) : le plafond de 60000 ne s'applique pas (`FUN_14017a850`).
     pub riding: bool,
+    /// Vitesse d'attaque (facteur d'attaque 2) : cadence du clip d'attaque (`/ 60`) ; 0 inconnue.
+    pub attack: i32,
 }
 
 impl Default for Speeds {
     fn default() -> Self {
-        Self { walk: 0, run: 0, fast: true, riding: false }
+        Self { walk: 0, run: 0, fast: true, riding: false, attack: 0 }
     }
 }
 
@@ -494,6 +496,19 @@ impl Speeds {
         if let Some(r) = run {
             self.run = r;
         }
+    }
+
+    /// Retient la vitesse d'attaque connue des facteurs.
+    pub fn learn_attack(&mut self, attack: Option<i32>) {
+        if let Some(a) = attack.filter(|a| *a > 0) {
+            self.attack = a;
+        }
+    }
+
+    /// Vitesse de course comme la lit Archonia pour la cadence de la course (`FUN_14017a850`) : plafonnée à 60000
+    /// hors monture ; 0 inconnue.
+    pub fn run_value(&self) -> i32 {
+        if self.run > 0 && !self.riding { self.run.min(60_000) } else { self.run.max(0) }
     }
 
     /// Vitesse du déplacement en cours, en unités du monde par seconde.
@@ -962,6 +977,23 @@ mod tests {
         assert_eq!(s.units_per_second(), 6000.0, "plafond 60000");
         s.riding = true;
         assert_eq!(s.units_per_second(), 9000.0, "à cheval : sans plafond");
+    }
+
+    /// Cadence de la course (FUN_1404bd2a0 d'Archonia) : course actuelle / course du modèle.
+    #[test]
+    fn cadence_de_la_course() {
+        use crate::animation::run_rate;
+        let mut s = Speeds { run: 6000, ..Default::default() };
+        assert_eq!(run_rate(s.run_value(), 5000), 1.2, "chevalier : table EP8 6000, modèle 5000");
+        assert_eq!(run_rate(s.run_value(), 0), 1.0, "créature sans vitesse de modèle");
+        s.run = 90_000;
+        assert_eq!(s.run_value(), 60_000, "plafond hors monture");
+        s.riding = true;
+        assert_eq!(s.run_value(), 90_000);
+        s.learn_attack(Some(90));
+        assert_eq!(s.attack, 90);
+        s.learn_attack(Some(0));
+        assert_eq!(s.attack, 90, "0 : inconnue, gardée");
     }
 
     #[test]

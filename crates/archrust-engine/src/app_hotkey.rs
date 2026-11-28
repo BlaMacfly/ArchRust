@@ -7,9 +7,9 @@
 //! plus loin remplace le premier (`Hotkey=1:16` « Self Quest » est repris en `HotkeyFlag=0` : il n'est pas dans
 //! la liste du jeu). Les actions reconnues sont branchées sur les fonctions d'ArchRust ([`HotkeyAction`]) ; les
 //! ajouts d'Archonia (`CashMallOpenUI` « Chantra Shop », `ItemAutoPickup` « Collect item », `UI_SkillMacro`,
-//! `Raider_ToggleUI`, `ExpandedInventory_UIUpdate`) sont écartés : sans effet et absents de la fenêtre ;
-//! `UI_SkillMacro` (`Hotkey=2:50`, Ctrl+M) et Ctrl+Maj+M (« Toggle Skill Macro ») sont traités avant la table par
-//! `app_skillmacro.rs`.
+//! `Raider_ToggleUI`) sont écartés : sans effet et absents de la fenêtre ; `UI_SkillMacro` (`Hotkey=2:50`, Ctrl+M) et
+//! Ctrl+Maj+M (« Toggle Skill Macro ») sont traités avant la table par `app_skillmacro.rs`. `ExpandedInventory_UIUpdate` ouvre
+//! l'inventaire étendu (système de l'épisode 8, aussi dans le client de Webzen ; `app_petbag.rs`).
 //! `CInven_UIOpen` « Chantra Bag » ouvre l'inventaire Cash (statut 51, `app_petbag.rs`), sans la boutique. Déplacements (W A S D) : sans action dans l'EventMap, retrouvés par leur couple par
 //! défaut (`0:17`, `0:30`, `0:31`, `0:32`, comme FUN_14054e900).
 //!
@@ -130,6 +130,8 @@ pub enum HotkeyAction {
     PetInventory,
     /// `CInven_UIOpen` (« Chantra Bag », inventaire Cash, voir `app_petbag.rs`).
     CashInventory,
+    /// `ExpandedInventory_UIUpdate` (inventaire étendu, voir `app_petbag.rs`).
+    ExpandedInventory,
     /// `1:3:0:1:UI_TitleCurrent` (« Open Title Window », voir `app_titles.rs`).
     Titles,
     /// Déplacement tenu : 0 avant, 1 arrière, 2 gauche, 3 droite (indices de `App::keys`).
@@ -137,7 +139,7 @@ pub enum HotkeyAction {
 }
 
 /// Actions ajoutées par Archonia, écartées (voir l'en-tête).
-const ARCHONIA_ADDITIONS: [&str; 5] = ["CashMallOpenUI", "ItemAutoPickup", "UI_SkillMacro", "Raider_ToggleUI", "ExpandedInventory_UIUpdate"];
+const ARCHONIA_ADDITIONS: [&str; 4] = ["CashMallOpenUI", "ItemAutoPickup", "UI_SkillMacro", "Raider_ToggleUI"];
 
 /// Blocs `Hotkey=` d'une section `[EventMap]`, dans l'ordre ; un bloc redéfini remplace le premier.
 pub fn parse_event_map(sec: &IniSection) -> Vec<HotkeyDef> {
@@ -240,6 +242,7 @@ pub fn action_of(def: &HotkeyDef) -> Option<HotkeyAction> {
             "MiniMap_ToggleUI" => MiniMap,
             "SubInventory_UIUpdate" => PetInventory,
             "CInven_UIOpen" => CashInventory,
+            "ExpandedInventory_UIUpdate" => ExpandedInventory,
             _ => return None,
         })
     };
@@ -885,6 +888,7 @@ impl App {
             WorldMap => self.worldmap_toggle(),
             MiniMap => self.minimap_toggle(),
             PetInventory => self.petbag_toggle_bag(),
+            ExpandedInventory => self.petbag_toggle_expanded(),
             CashInventory => self.petbag.toggle_cash(),
             Titles => self.titles_toggle_current(),
             Move(_) => {}

@@ -886,8 +886,8 @@ Réglages restés inactifs (ArchRust ne sait pas les honorer) :
   (« Avancé » d'`OP_Shadow` : module `+0x1738` d'Archonia, carte d'ombre du joueur à caméra propre,
   `FUN_1406ee1d0` / `FUN_1406edf10`), `OP_WideView` (drapeau rangé en `caméra+0x770` par `FUN_1404a6ad0` ; la
   projection recalculée par `FUN_1404a6920` ne le lit pas : son effet n'est pas relevé) ; listes remplies,
-  modifiables et enregistrées dans `[video]` sans rendu : `OP_AutoExposure`, `OP_MatEffect`, `OP_Impact`,
-  `OP_Bloom`, `OP_BloomVal` (voir « Bloom et post-traitements » ci-dessous) ;
+  modifiables et enregistrées dans `[video]` sans rendu : `OP_AutoExposure`, `OP_MatEffect`, `OP_Impact`
+  (`OP_Bloom` et `OP_BloomVal` sont honorés depuis le 2026-11-27, voir « Bloom et post-traitements » ci-dessous) ;
 - Affichage : `OP_ViewHelpBaloonTip`, `OP_ViewHelpUclie` (pas de bulles d'aide),
   `OP_VisiblePartyBuffIcon` (icônes d'améliorations des membres dans la fenêtre du groupe : il faudrait les
   améliorations des autres membres, que ni ArchCore ni le protocole d'ArchRust ne portent aujourd'hui) ;
@@ -906,10 +906,37 @@ Réglages restés inactifs (ArchRust ne sait pas les honorer) :
 11 `Sepia`, 12 `EdgeDetect`, 13 `X2`, 14 `BoxBlur1`, 15 `BoxBloomComp`…). `FUN_14070f1a0` monte la chaîne selon le
 mode `+0x18f0` : 0 aucune (`Light_Adapt` seul selon `AutoExposure`), 1 `DownSample` (3) → `BlurH` (4) → `BlurV` (5)
 → `BloomComp` (8), 2 `DownSample` (3) → `BoxBlur1` (14) → `BoxBloomComp` (15) ; les autres valeurs ne montent rien.
-`GlowIntensity` (`OP_BloomVal`) règle le paramètre du même nom de `post.fx` (0 à 2 dans le fichier). Le rendu
-d'ArchRust dessine la scène directement dans l'image de la fenêtre : il faudrait une cible intermédiaire (scène, passes
-en résolution réduite, composition avant l'interface) puis traduire en WGSL les techniques citées. Non fait :
-réglages enregistrés seulement.
+`GlowIntensity` (`OP_BloomVal`, 0 à 100) règle le paramètre du même nom de `post.fx` à la valeur × 0,01
+(`FUN_14070f530` : `(float)v * 0.01`, 20 par défaut → 0,2). Les modes 3 et 4 sortent de `FUN_14070f1a0` sans rien
+retirer : en faisant défiler la liste dans la fenêtre, la chaîne du mode 2 reste donc montée sur TYPE3 et TYPE4
+jusqu'au retour à OFF ; lus au démarrage, ils ne montent rien.
+
+Algorithme relevé dans `post.fx` (fichier de Webzen, lu et non recopié ; les shaders d'ArchRust sont écrits à
+neuf) :
+- `DownSample` : prise bilinéaire de la scène en demi-résolution (le quart haut-gauche d'une cible de la taille de
+  l'écran), puis `c − 0,45` sur les quatre composantes, borné à [0, 1] par la cible A8R8G8B8 ;
+- `BlurH` / `BlurV` (`PS_Blur7`) : treize prises bilinéaires, centre puis ±1,5, ±3,5, ±5,5, ±7,5, ±9,5 et ±11,5
+  texels, poids 40, 14, 8, 3, 3, 3 et 3 sur 64 (somme 108/64 : le flou éclaircit, borné à 1) ;
+- `BloomComp` (`PS_Comp`) : `pow(scène, 1,4) + GlowIntensity × flou`, multiplié par l'exposition
+  `0,7 × E + 0,6`, puis `couleur −= m × (4 − 4m) × 0,01` où `m` est la moyenne de r, g, b ;
+- `BoxBlur1` : recopie bilinéaire sans correction du demi-pixel de Direct3D 9, soit une moyenne 2 × 2 ;
+- `BoxBloomComp` (`PS_CompLC`) : `0,7 × scène + flou × GlowIntensity × alpha du flou` (`SceneIntensity` 0,7),
+  multiplié par `0,7 × E + 1` (`GlowFactor` 0,7).
+`E` est l'alpha de `g_txCurrentExposure`, calculé par la chaîne `Average` / `ControlExposure` / `LightAdapt`.
+
+ArchRust (`post_render.rs`, `post.wgsl`) : quand `bloom` vaut 1 ou 2, la scène et les reflets du soleil sont
+dessinés dans une cible intermédiaire au format de la fenêtre. Les passes y lisent les valeurs gamma par une vue
+non sRGB (calcul en espace gamma comme Direct3D 9) et écrivent dans deux cibles RGBA8 de demi-résolution. La
+composition écrit ensuite dans l'image de la fenêtre, avant l'interface (egui). Les coordonnées reproduisent
+celles de Direct3D 9 : un pixel y reçoit la coordonnée de son coin. Écarts assumés :
+- exposition neutre `E = 4/7`, faute de chaîne `LightAdapt` : facteur 1 pour `BloomComp`, 1,4 pour
+  `BoxBloomComp` (scène à 0,7 × 1,4 = 0,98) ;
+- scène tenue pour opaque : alpha 1, donc 0,55 après le seuil (poids de la lueur du mode 2) ;
+- modes 3 et 4 : rien, y compris en faisant défiler la liste (pas de chaîne gardée du mode 2).
+Avec 0 (ou 3, 4), la scène va droit dans la fenêtre et les cibles sont libérées : aucun coût. Captures du
+2026-11-27 (Testeur à Anchorville, crépuscule) : en mode 1, la moyenne de la scène passe de 38 à 18 (0,15^1,4 ≈
+0,07 en gamma) et la lueur n'apparaît que sur le ciel clair (GlowIntensity 100 : +15 en rouge) ; en mode 2, la
+scène est à peine voilée (écart moyen 1,4 sur 255).
 
 Données d'origine : dans `ini_fr`, les deux contrôles nommés `CONTROL_5393` d'`Option_Option` portent le
 même libellé « Desactiver la suppression par glisser » ; celui de gauche est la case du refus d'échange
@@ -2344,13 +2371,22 @@ Chaque jeu : planche `S0004701` face à la caméra (y = 28, boucle d'une seconde
 le porteur (FUN_140573480 : `(modèle+0xc4 + 50 + modèle+0xbc) × échelle`) ; ArchRust prend `HEIGHT` + 50 pour un
 PNJ (règle déjà suivie pour le nœud −2) et, pour un objet, le haut de la sphère englobante du modèle posé + 50
 (lecture des champs `+0xbc` / `+0xc4` du modèle d'objet déduite). Pour un objet, Archonia met aussi l'octet de rendu
-`+0x72` de chacun de ses atomes à 3 (FUN_1404c75a0) : sens non relevé, non repris. Les conditions de prise
+`+0x72` de chacun de ses atomes à 3 (FUN_1404c75a0) : teinte arc-en-ciel de l'éclairage (voir plus bas), reprise. Les conditions de prise
 (FUN_14027a750 : niveau, race, classe) ne sont pas vérifiées par ArchRust, comme pour la minicarte. Les marques sont
 recalculées toutes les 250 ms (`quest_marks_frame`) pour les PNJ vus et les objets à portée de tracé, et disparaissent
 quand tous les niveaux d'`OP_Effect` sont à 0.
 
 ![Marque Q_NEW au-dessus d'un instructeur](captures/quetes-marque-pnj.png)
 ![Marque Q_INCOMPLETE sur un objet de ramassage, barre et animation du ramassage](captures/quetes-ramassage-objet.png)
+
+## Cadence des animations de déplacement et d'attaque
+
+Archonia (FUN_1404bd2a0) règle la cadence de trois clips : la course à `vitesse de course actuelle / course du modèle`
+(FUN_14017a850, facteur de statut 9 ; course du modèle : `MovementFast` de `CharacterTemplatePublic.ini`, absente pour
+les créatures, qui gardent 1), l'attaque à `vitesse d'attaque / 60`, et un troisième type à 1 ou 1,3 ; la marche et
+l'attente restent à 1. Un chevalier dont les tables du serveur donnent une course de 6000 (modèle : 5000) court donc à
+1,2×. ArchRust reprend la course et l'attaque (`Animator::set_speeds`, `animation::run_rate`, `Speeds::run_value`,
+vitesse d'attaque du facteur d'attaque 2).
 
 ## Caméra, décalques, minicarte, bulles et affichage (confort d'Archonia)
 
@@ -2778,7 +2814,8 @@ La compatibilité EP8 reste indéterminée ; aucune nouvelle mécanique ajoutée
   d'AgcmPostFX), FUN_140706800 / FUN_140711210, FUN_140706430 / FUN_140710eb0 ; tout réglage allumé coupe
   `AUTOTUNING`. Clés de `COption.ini` : `WideView`, `Bloom`, `AutoExposure`, `MatEffect`, `ImpactFX`, `GlowIntensity`
   (20), `AUTOTUNING`. ArchRust les enregistre (`[video]` : `wide_view`, `bloom`, `auto_exposure`, `mat_effect`,
-  `impact_fx`, `glow_intensity`, `speed_tuning`) ; le rendu n'a pas de passe AgcmPostFX.
+  `impact_fx`, `glow_intensity`, `speed_tuning`) ; `bloom` et `glow_intensity` règlent le bloom d'AgcmPostFX
+  (`post_render.rs`, voir « Bloom et post-traitements »), les autres restent sans rendu.
 - **Fenêtre du personnage (points 21, 22)** : niveau, nom et pourcentage d'expérience reconnus par le nom du contrôle
   (`Edit_CharacterLevel`, `CONTROL_30392`, `CONTROL_32636`) : en français, `display` vient d'`ini_fr/UI_1024X768.ini`
   où le coréen de la fonction d'affichage est illisible. Plaque `CONTROL_642` : « race classe » (FUN_1404fab20 cas 5,
@@ -2871,6 +2908,8 @@ Relevé dans Archonia et dans le client de Webzen ; ArchRust garde le protocole 
 - **Octet de rendu `+0x72` = 3** (objet du monde à quêtes, FUN_1405720f0 → FUN_1404c75a0) : teinte de l'éclairage
   ambiant du modèle (FUN_1404cf710) ; la valeur 3 suit un arc-en-ciel animé (FUN_1404c6430) : ambiante de la scène +
   0,3 × un mélange de 7 couleurs (rouge, orange, jaune, vert, bleu, indigo, violet), une couleur toutes les 2,5 s
-  (0,0004 par ms). Non repris par ArchRust.
+  (0,0004 par ms). ArchRust l'applique aux objets qui portent une marque de quête (`app_quest_object.rs`,
+  `QuestObjectGlue::rainbow`) : ambiante ajoutée par instance (`DrawItem::ambient`, `extra_ambient` de
+  `shader.wgsl`), fondu d'une couleur à la suivante ; valeurs exactes des 7 couleurs non relevées (teintes ordinaires).
 - **Option GFX `WideView`** : sans effet dans Archonia (drapeau AgcmCharacter `+0x770`, FUN_1404a6ad0, lu seulement par
   la commande `/WIDE` qui l'affiche) ; ArchRust la laisse inactive.

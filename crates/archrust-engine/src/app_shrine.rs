@@ -25,8 +25,14 @@
 //!   texte du paquet au centre (sa couleur, 15 s) ; les autres types vont à une fenêtre d'AgcmUISiegeWar
 //!   qu'ArchRust n'a pas : discussion.
 //!
-//! Non repris : effets 0xFF / 0xF7 sur le graveur, icônes de la minicarte (`ShrineRender`, TID 5185 / 2231),
-//! sons, boutique des pièces (`AgcmUIShrineShop`).
+//! * **Graveur** (`FUN_140726a00`) : effet commun 0xFF `SHIRINE_VIS` (gravure) ou 0xF7 `SHIRINE` (occupation)
+//!   d'`ee_common_char.txt` sur lui, une fois tant qu'il le porte ; retirés aux états 0, 1 et 6.
+//!
+//! * **Sons** (`FUN_140725c00`) : `ShrineOpenSound.WAV` au message 6, `ShrineCloseSound.WAV` au message 20.
+//!
+//! La boutique des pièces (`AgcmUIShrineShop`) est `UI_SHRINEITEM_BUY_CONFIRM` (voir `app_npc.rs`) ; `ShrineRender`
+//! dessine les icônes de `UI_Shrine_info` (voir `hud_shrine.rs`). Non repris : `ShrineBattleInfoOpen` au message 6
+//! (fenêtres `UI_ShrineBattle_Info_*` absentes du fichier d'interface).
 
 use super::App;
 use crate::assets::Assets;
@@ -160,6 +166,8 @@ pub struct ShrineGlue {
     gauge_on: bool,
     /// Graveur (`+0x2368`), son nom (`+0x22f0`), le nom de sa race (`+0x22e8`) et le texte d'état (`+0x22f8`).
     carver: Option<i32>,
+    /// Graveur qui porte un effet de Shrine (`+0x2368` et le drapeau `+0xc68` du personnage chez Archonia).
+    marked: Option<i32>,
     carver_name: String,
     carver_race: String,
     status_text: String,
@@ -367,6 +375,24 @@ impl App {
                     self.shrine.carver_name = c.name.clone();
                     self.shrine.carver = Some(c.cid);
                 }
+                // Effets du graveur (FUN_140726a00) : retirés aux états 0, 1 et 6 ; gravure → `SHIRINE_VIS`,
+                // occupation → `SHIRINE`, une fois par personnage tant qu'ils ne sont pas retirés.
+                match shrine.state {
+                    0 | state::OPEN | state::FINISHED => {
+                        if let Some(c) = self.shrine.marked.take() {
+                            self.effects_shrine_mark(c, None);
+                        }
+                    }
+                    state::CARVE | state::OCCUPY => {
+                        let carver = self.entities.iter().chain(self.player.iter()).find(|c| c.cid as u32 == shrine.carver && shrine.carver != 0).map(|c| c.cid);
+                        if let Some(c) = carver.filter(|c| self.shrine.marked != Some(*c)) {
+                            let mark = if shrine.state == state::CARVE { "SHIRINE_VIS" } else { "SHIRINE" };
+                            self.effects_shrine_mark(c, Some(mark));
+                            self.shrine.marked = Some(c);
+                        }
+                    }
+                    _ => {}
+                }
                 match shrine.state {
                     0 | state::OPEN | state::CARVED | state::FINISHED => self.shrine.gauge_on = false,
                     state::CARVE => {
@@ -409,6 +435,10 @@ impl App {
         match tid {
             6 => {
                 self.shrine.move_on.remove(&id);
+                // `ShrineOpenSound` (FUN_140725c00, message 6).
+                if !self.audio.play_effect("sound/ui/ShrineOpenSound.WAV") {
+                    log::debug!("[shrine] son ShrineOpenSound.WAV absent");
+                }
                 self.shrine_message(6, &[shrine], None);
                 self.shrine_message(5, &[], None);
             }
@@ -438,6 +468,10 @@ impl App {
             }
             20 => {
                 self.shrine.move_on.remove(&id);
+                // `ShrineCloseSound` (FUN_140725c00, message 20).
+                if !self.audio.play_effect("sound/ui/ShrineCloseSound.WAV") {
+                    log::debug!("[shrine] son ShrineCloseSound.WAV absent");
+                }
                 self.shrine_message(20, &[shrine], None);
                 self.shrine_message(26, &[], None);
             }

@@ -336,6 +336,11 @@ pub struct Animator {
     action: bool,
     /// Multiplicateur du clip de lancement (facteur attaque 3), hors cast_ms.
     skill_speed: f32,
+    /// Cadences d'Archonia (`FUN_1404bd2a0`) : course à `vitesse de course / course du modèle` (`MovementFast` de
+    /// CharacterTemplatePublic.ini ; sans elle, 1), attaque à `vitesse d'attaque / 60` ; marche et attente à 1.
+    template_run: i32,
+    run_rate: f32,
+    attack_rate: f32,
     /// Mort : le clip de mort est joué une fois puis sa dernière pose est gardée.
     dead: bool,
     /// Mondes des cadres du squelette (sans cadre 0) dans la dernière pose écrite : mains des objets
@@ -347,6 +352,18 @@ pub struct Animator {
     pub equip: i32,
     /// Clips lancés depuis la dernière lecture ([`Animator::take_started`]) : type et clip.
     started: Vec<(u32, Arc<Clip>)>,
+}
+
+/// Vitesse de course du modèle `tid` (`MovementFast` de CharacterTemplatePublic.ini) ; 0 sans elle (créatures).
+pub fn template_run_speed(assets: &Assets, tid: i32) -> i32 {
+    let Ok(t) = assets.table("ini", "CharacterTemplatePublic.ini") else { return 0 };
+    let Some(col) = t.section("").and_then(|h| h.entries.iter().find(|(_, v)| v.eq_ignore_ascii_case("MovementFast")).map(|(k, _)| k.clone())) else { return 0 };
+    t.section(&tid.to_string()).and_then(|s| s.get(&col)).and_then(|v| v.trim().parse::<f64>().ok()).map_or(0, |v| v as i32)
+}
+
+/// Cadence de la course : vitesse actuelle / vitesse du modèle, 1 si l'une des deux manque (`FUN_1404bd2a0`).
+pub fn run_rate(run: i32, template_run: i32) -> f32 {
+    if run > 0 && template_run > 0 { run as f32 / template_run as f32 } else { 1.0 }
 }
 
 impl Animator {
@@ -382,6 +399,9 @@ impl Animator {
             seed: seed.max(1),
             action: false,
             skill_speed: 1.0,
+            template_run: template_run_speed(assets, tid),
+            run_rate: 1.0,
+            attack_rate: 1.0,
             dead: false,
             world: None,
             signature,
@@ -390,6 +410,13 @@ impl Animator {
         };
         a.switch(assets, AnimType::Wait as u32);
         Some(a)
+    }
+
+    /// Vitesses du personnage pour la cadence des clips : course actuelle (dixièmes d'unité par seconde, plafonnée
+    /// comme le déplacement ; 0 inconnue) et vitesse d'attaque (facteur d'attaque 2 ; 0 inconnue).
+    pub fn set_speeds(&mut self, run: i32, attack: i32) {
+        self.run_rate = run_rate(run, self.template_run);
+        self.attack_rate = if attack > 0 { attack as f32 / 60.0 } else { 1.0 };
     }
 
     fn roll(&mut self) -> f32 {
@@ -511,7 +538,16 @@ impl Animator {
         let Some(clip) = self.clip.clone() else {
             return;
         };
-        self.time += dt * if self.action && self.kind == SKILL_KIND { self.skill_speed } else { 1.0 };
+        let rate = if self.action && self.kind == SKILL_KIND {
+            self.skill_speed
+        } else if self.action && self.kind == AnimType::Attack as u32 {
+            self.attack_rate
+        } else if !self.action && !self.dead && self.kind == AnimType::Run as u32 {
+            self.run_rate
+        } else {
+            1.0
+        };
+        self.time += dt * rate;
         if self.dead || self.action {
             // Pose finale gardée (mort) ou clip joué une seule fois (attaque, coup reçu).
             self.time = self.time.min(clip.duration - 1e-3).max(0.0);
@@ -820,7 +856,7 @@ mod tests {
             parts: Vec::new(), set: AnimationSet::for_tid(&assets, 96, 1, true),
             kind: AnimType::Run as u32, requested: AnimType::Run as u32,
             followed: u32::MAX, clip: None, time: 0.0, since_update: 0.0,
-            seed: 1, action: false, skill_speed: 1.0, dead: false,
+            seed: 1, action: false, skill_speed: 1.0, template_run: 0, run_rate: 1.0, attack_rate: 1.0, dead: false,
             world: None, signature: 0, equip: 1, started: Vec::new(),
         };
         let file = skill_file(&assets, 96, 0, 1).unwrap();

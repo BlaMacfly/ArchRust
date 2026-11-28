@@ -1310,8 +1310,8 @@ fn item_record(values: &[Option<Value>], operation: u8) -> Option<ItemRecord> {
         Some(53) => 7,
         // Grille d'échange entre joueurs : case au champ 7, comme ArchCore l'envoie (voir `trade`).
         Some(6) => 7,
-        // Sac du familier : case au champ 7 (mini de l'inventaire, voir `pet_bag`).
-        Some(13) => 7,
+        // Sac du familier et inventaire étendu : case au champ 7 (mini de l'inventaire, voir `pet_bag`).
+        Some(13 | 15) => 7,
         _ => usize::MAX,
     };
     let grid = field(grid_field)

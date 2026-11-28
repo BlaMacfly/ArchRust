@@ -17,9 +17,8 @@
 //! débranchée dans Archonia) ; « Confirm » (`Inventory_DropMoneyYes`, 0x1407bc3a0) : montant > 0 ramené à l'or
 //! porté, AGPMITEM op 15, puis `INV_CloseDropMoney` ; la boîte se ferme à l'ouverture d'un échange (`PT_OpenUIEvent`).
 //!
-//! L'équipement porté s'affiche aussi sur le modèle du joueur, sauf les armes et boucliers (mains,
-//! `Part` 9 et 10) : leurs modèles ne sont pas encore rattachés aux os de la main et tomberaient aux
-//! pieds du personnage. Métamorphosé, le modèle n'est pas redessiné ; sous métamorphose ou évolution, les
+//! L'équipement porté s'affiche aussi sur le modèle du joueur ; armes et boucliers (`Part` 9 et 10) sont posés
+//! sur les nœuds HAnim des mains (voir `worn.rs`). Métamorphosé, le modèle n'est pas redessiné ; sous métamorphose ou évolution, les
 //! demandes passent d'abord le contrôle `FUN_1401bca10` d'`app_morph.rs` (`item_requests`, `/porter`, `/ranger`).
 
 use super::App;
@@ -160,6 +159,10 @@ fn request(glue: &mut ItemsGlue, assets: &Assets, items: &HashMap<i32, ItemRecor
         ItemUi::SalesBox => None,
         // Traité par l'inventaire Cash (`app_petbag.rs`).
         ItemUi::CashInventory => None,
+        // Traité par le marchand (`app_npc.rs`).
+        ItemUi::SellAll(_) => None,
+        // Traité par l'inventaire Cash (`app_petbag.rs`).
+        ItemUi::ExpandedInventory | ItemUi::ItemLock => None,
         // Traité par `panel` (saisie de discussion).
         ItemUi::Link(_) => None,
     }

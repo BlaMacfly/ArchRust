@@ -38,7 +38,7 @@ use archrust_netclient::items::ItemCommand;
 use archrust_netclient::pet_bag::{in_use, status, CashState, PetBagCommand, PetBagEvent};
 use archrust_netclient::world::ItemRecord;
 use archrust_netclient::Command;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
@@ -70,6 +70,23 @@ pub struct CashRow {
     pub skill_level: i32,
     /// `PetType` de la créature invoquée par la compétence de l'objet.
     pub pet_type: Option<i64>,
+    /// `SubType` (sac d'inventaire : 1 petit, 2 grand).
+    pub sub_type: i64,
+}
+
+/// Usage (`Type`) d'un sac d'inventaire (Archonia FUN_140310880 : objet Cash en cours d'utilisation, usage 38).
+pub const USABLE_CHARGING_BAG: i64 = 38;
+/// `SubType` du grand sac (Archonia FUN_14064a4c0 : fenêtre B ; 1 : fenêtre A).
+pub const LARGE_BAG: i64 = 2;
+
+/// Sac d'inventaire allumé (le plus grand) : (IID, grand sac ?).
+pub fn charging_bag(items: &HashMap<i32, ItemRecord>, cash: &HashMap<i32, CashState>, rows: &HashMap<i32, CashRow>) -> Option<(i32, bool)> {
+    items
+        .values()
+        .filter(|i| i.status == Some(status::CASH_INVENTORY))
+        .filter(|i| cash.get(&i.id).and_then(|c| c.in_use) == Some(in_use::YES))
+        .filter_map(|i| rows.get(&i.template_id?).filter(|r| r.item_type == 1 && r.use_type == USABLE_CHARGING_BAG).map(|r| (i.id, r.sub_type == LARGE_BAG)))
+        .max_by_key(|(iid, large)| (*large, -iid))
 }
 
 /// Colonnes d'un fichier tabulé à en-tête.
@@ -87,6 +104,7 @@ pub fn parse_items(text: &str) -> HashMap<i32, CashRow> {
     let cols = columns(lines.next().unwrap_or(""));
     let col = |n: &str| cols.iter().position(|c| c == n);
     let (tid, it, ty, cash, stop, kind, skill, level) = (col("tid"), col("itemtype"), col("type"), col("cash"), col("canstopusingitem"), col("cashitemusetype"), col("use skill id"), col("use skill level"));
+    let sub = col("subtype");
     let mut out = HashMap::new();
     for line in lines {
         let c: Vec<&str> = line.split('\t').collect();
@@ -106,6 +124,7 @@ pub fn parse_items(text: &str) -> HashMap<i32, CashRow> {
                 skill_tid: num(&c, skill) as i32,
                 skill_level: num(&c, level).max(1) as i32,
                 pet_type: None,
+                sub_type: num(&c, sub),
             },
         );
     }
@@ -276,6 +295,14 @@ pub struct PetBagGlue {
     pub cash: HashMap<i32, CashState>,
     pub show_cash: bool,
     pub show_bag: bool,
+    /// Inventaire étendu ouvert (`ExpandedInventory_UIUpdate`) et son onglet.
+    pub show_expanded: bool,
+    /// Fenêtre du verrou (`UI_ItemLock`) ouverte et l'objet posé dans sa case.
+    pub show_lock: bool,
+    lock_item: Option<i32>,
+    /// Objets verrouillés (op 36, bit 0x2000 du champ 19).
+    pub locked: HashSet<i32>,
+    expanded_layer: i16,
     first: usize,
     layer: i16,
     /// Ramassage automatique (lu dans `AutoPickUp.xml` au premier besoin).
@@ -293,6 +320,12 @@ impl PetBagGlue {
     pub fn bag_item(&mut self, assets: &Assets, items: &HashMap<i32, ItemRecord>) -> Option<i32> {
         self.rows(assets);
         bag_item(items, &self.cash, self.rows.as_ref().unwrap())
+    }
+
+    /// Sac d'inventaire allumé : (IID, grand sac ?).
+    pub fn charging_bag(&mut self, assets: &Assets, items: &HashMap<i32, ItemRecord>) -> Option<(i32, bool)> {
+        self.rows(assets);
+        charging_bag(items, &self.cash, self.rows.as_ref().unwrap())
     }
 
     /// Bascule de l'inventaire Cash (`CInven_UIOpen`).
@@ -398,6 +431,13 @@ pub fn on_event(glue: &mut PetBagGlue, ev: PetBagEvent) {
             }
         }
         PetBagEvent::AutoPick { on, .. } => glue.auto_pick = Some(on),
+        PetBagEvent::Locked { iid, locked } => {
+            if locked {
+                glue.locked.insert(iid);
+            } else {
+                glue.locked.remove(&iid);
+            }
+        }
     }
 }
 
@@ -410,15 +450,49 @@ pub fn panel(ctx: &egui::Context, glue: &mut PetBagGlue, item_requests: &mut Vec
             glue.toggle_cash();
             false
         }
+        ItemUi::ItemLock => {
+            glue.show_lock = !glue.show_lock;
+            glue.lock_item = None;
+            false
+        }
+        // FUN_1407bdbb0 : sans sac allumé, « HaveToBuyChargingBag ».
+        ItemUi::ExpandedInventory => {
+            if glue.show_expanded {
+                glue.show_expanded = false;
+            } else {
+                glue.show_expanded = true;
+                glue.expanded_layer = 0;
+            }
+            false
+        }
         ItemUi::DropOnBag { drag, .. } | ItemUi::DropOnEquip(drag) => items.get(&drag.iid).is_none_or(|i| i.status != Some(status::CASH_INVENTORY)),
         _ => true,
     });
     let pet = glue.bag_item(assets, items);
+    let charging = glue.charging_bag(assets, items);
+    if glue.show_expanded && charging.is_none() {
+        glue.show_expanded = false;
+        let text = crate::hud::ui_message(hud, assets, "HaveToBuyChargingBag");
+        hud.push_system(&text);
+    }
     // Familier rappelé : sac fermé, objets gardés (`FUN_140601a80`).
     if pet.is_none() {
         glue.show_bag = false;
     }
     let mut out = Vec::new();
+    if let (true, Some((_, large))) = (glue.show_expanded, charging) {
+        let mut bag: Vec<(ItemRecord, String)> = items.values().filter(|i| i.status == Some(status::CHARGING_INVENTORY)).map(|i| (i.clone(), label(assets, i))).collect();
+        bag.sort_by_key(|(i, _)| i.id);
+        let layer = if large { glue.expanded_layer } else { 0 };
+        crate::hud::draw_expanded_inventory(ctx, hud, assets, &crate::hud::ExpandedView { items: &bag, layer, large }, &mut out);
+    }
+    if glue.show_lock {
+        let posed = glue.lock_item.and_then(|iid| items.get(&iid)).map(|i| (i.clone(), label(assets, i)));
+        if posed.is_none() {
+            glue.lock_item = None;
+        }
+        crate::hud::draw_item_lock(ctx, hud, assets, posed.as_ref(), &mut out);
+    }
     if glue.show_cash {
         let texts = glue.texts.get_or_insert_with(|| Texts { pet_time: super::npc_glue::sysstr(assets, SYSSTR_PET_TIME).unwrap_or_default() });
         let pet_time = texts.pet_time.clone();
@@ -483,6 +557,37 @@ pub fn panel(ctx: &egui::Context, glue: &mut PetBagGlue, item_requests: &mut Vec
                 }
             }
             PetBagUi::CloseBag => glue.show_bag = false,
+            PetBagUi::SellAll => item_requests.push(ItemUi::SellAll(status::SUB_INVENTORY)),
+            PetBagUi::CloseExpanded => glue.show_expanded = false,
+            // ItemLock_MoveItem (FUN_1407c1c60) : objet du sac, du sac du familier, de l'inventaire étendu ou Cash.
+            PetBagUi::LockDrop(drag) => {
+                if items.get(&drag.iid).is_some_and(|i| matches!(i.status, Some(2 | 13 | 15 | 51))) {
+                    glue.lock_item = Some(drag.iid);
+                }
+            }
+            // ItemLock_Confirm (FUN_1407c1a10) : op 36, la fenêtre se ferme.
+            PetBagUi::LockConfirm => {
+                if let Some(iid) = glue.lock_item.take() {
+                    send(net, Command::PetBag(PetBagCommand::Lock { iid }));
+                }
+                glue.show_lock = false;
+            }
+            PetBagUi::LockClose => {
+                glue.lock_item = None;
+                glue.show_lock = false;
+            }
+            PetBagUi::ExpandedLayer(l) => glue.expanded_layer = l.clamp(0, 3),
+            PetBagUi::ExpandedSellAll => item_requests.push(ItemUi::SellAll(status::CHARGING_INVENTORY)),
+            PetBagUi::ExpandedDrop { drag, grid } => {
+                if let Some(cmd) = charging_store_request(items, charging.is_some(), &drag, Some(grid)) {
+                    send(net, Command::PetBag(cmd));
+                }
+            }
+            PetBagUi::ExpandedDropOnTab { drag, bag } => {
+                if let Some(cmd) = charging_store_request(items, charging.is_some(), &drag, Some([bag, -1, -1])) {
+                    send(net, Command::PetBag(cmd));
+                }
+            }
             PetBagUi::Layer(l) => glue.layer = l.clamp(0, 3),
             PetBagUi::DropOnBag { drag, grid } => {
                 if let Some(cmd) = store_request(items, pet, &drag, Some(grid)) {
@@ -538,7 +643,29 @@ pub fn store_request(items: &HashMap<i32, ItemRecord>, pet: Option<i32>, drag: &
     Some(PetBagCommand::Store { iid: drag.iid, grid })
 }
 
+/// Demande de rangement dans l'inventaire étendu (statut 15) ; rien sans sac, pour un objet Cash ou sur sa propre case.
+pub fn charging_store_request(items: &HashMap<i32, ItemRecord>, open: bool, drag: &ItemDrag, grid: Option<[i16; 3]>) -> Option<PetBagCommand> {
+    if !open {
+        return None;
+    }
+    let item = items.get(&drag.iid)?;
+    if item.status == Some(status::CASH_INVENTORY) || (item.status == Some(status::CHARGING_INVENTORY) && item.grid == grid) {
+        return None;
+    }
+    Some(PetBagCommand::StoreCharging { iid: drag.iid, grid })
+}
+
 impl super::App {
+    /// Touche de l'inventaire étendu (`ExpandedInventory_UIUpdate`).
+    pub(super) fn petbag_toggle_expanded(&mut self) {
+        self.petbag.show_expanded = !self.petbag.show_expanded;
+    }
+
+    /// Objet de l'inventaire étendu reçu sans sac allumé : ignoré, comme celui du sac du familier.
+    pub(super) fn charging_ignores(&mut self, item: &ItemRecord) -> bool {
+        item.operation != 1 && item.status == Some(status::CHARGING_INVENTORY) && self.petbag.charging_bag(&self.assets, &self.items).is_none()
+    }
+
     /// Touche V (`SubInventory_UIUpdate`) : bascule du sac, ouvert seulement vivant et sac disponible.
     pub(super) fn petbag_toggle_bag(&mut self) {
         if self.petbag.show_bag {
@@ -561,6 +688,21 @@ impl super::App {
 mod tests {
     use super::*;
 
+    #[test]
+    fn sac_d_inventaire_allume() {
+        let rec = |id: i32, tid: i32| ItemRecord { operation: 0, id, template_id: Some(tid), owner_cid: None, count: Some(1), status: Some(status::CASH_INVENTORY), grid: None };
+        let items: HashMap<i32, ItemRecord> = [(1, rec(1, 50318)), (2, rec(2, 50317))].into_iter().collect();
+        let row = |sub_type: i64| CashRow { item_type: 1, use_type: USABLE_CHARGING_BAG, sub_type, ..Default::default() };
+        let rows: HashMap<i32, CashRow> = [(50318, row(1)), (50317, row(2))].into_iter().collect();
+        let on = CashState { in_use: Some(in_use::YES), ..Default::default() };
+        let mut cash = HashMap::new();
+        assert_eq!(charging_bag(&items, &cash, &rows), None, "aucun sac allumé");
+        cash.insert(1, on);
+        assert_eq!(charging_bag(&items, &cash, &rows), Some((1, false)), "petit sac");
+        cash.insert(2, on);
+        assert_eq!(charging_bag(&items, &cash, &rows), Some((2, true)), "le grand sac l'emporte");
+    }
+
     fn rec(id: i32, tid: i32, st: i8) -> ItemRecord {
         ItemRecord { operation: 0, id, template_id: Some(tid), owner_cid: Some(7), count: Some(1), status: Some(st), grid: None }
     }
@@ -568,7 +710,7 @@ mod tests {
     #[test]
     fn tables_et_regle_du_sac() {
         let items = parse_items("TID\tName\tItemType\tType\tUse skill id\tUse skill level\tCash\tCanStopUsingItem\tCashItemUseType\n7564\tDoogie\t1\t12\t970\t1\t6\t1\t2\n1830\tTullan\t1\t0\t\t\t101\t\t\n");
-        assert_eq!(items[&7564], CashRow { item_type: 1, use_type: 12, cash: 6, can_stop: true, use_kind: 2, skill_tid: 970, skill_level: 1, pet_type: None });
+        assert_eq!(items[&7564], CashRow { item_type: 1, use_type: 12, cash: 6, can_stop: true, use_kind: 2, skill_tid: 970, skill_level: 1, pet_type: None, sub_type: items[&7564].sub_type });
         assert_eq!(items[&1830].cash, 1, "valeur − 100");
         let summons = parse_summons("name\tskill_level\tsummons_tid\nPet Doogie\t1\t1362\n\t2\t1363\n");
         assert_eq!((summons.get(&("pet doogie".into(), 1)), summons.get(&("pet doogie".into(), 2))), (Some(&1362), Some(&1363)));

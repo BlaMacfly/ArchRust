@@ -99,7 +99,7 @@ pub use mail_ui::{draw_mail_read, draw_mail_write, draw_mailbox, MailBoxView, Ma
 
 #[path = "hud_trade.rs"]
 mod trade_ui;
-pub use trade_ui::{draw_private_trade, draw_trade_money, draw_trade_request, draw_trade_yes_no, TradeSlot, TradeUi, TradeView};
+pub use trade_ui::{draw_private_trade, draw_trade_cash, draw_trade_money, draw_trade_request, draw_trade_yes_no, TradeSlot, TradeUi, TradeView};
 
 #[path = "hud_auction.rs"]
 mod auction_ui;
@@ -174,7 +174,7 @@ pub use social_ui::{draw_shrine_buy_confirm, draw_social_action, ShrineBuyUi, Sh
 
 #[path = "hud_petbag.rs"]
 mod petbag_ui;
-pub use petbag_ui::{draw_cash_inventory, draw_sub_inventory, CashInvenView, CashLine, PetBagUi, SubInvenView, CASH_ROWS};
+pub use petbag_ui::{draw_cash_inventory, draw_expanded_inventory, draw_item_lock, draw_sub_inventory, CashInvenView, CashLine, ExpandedView, PetBagUi, SubInvenView, CASH_ROWS};
 pub use options_ui::{draw_options, OptionsEdit, OptionsOut};
 pub use login_ui::{draw_char_create, draw_char_select, CharSlotView, CreateUi, SelectUi};
 pub use menu_ui::{draw_main_menu, main_menu_open, toggle_options_menu, MenuUi};
@@ -186,8 +186,9 @@ pub use skills_ui::{draw_quickbar, draw_skill_book, draw_trainer, BookEntry, Boo
 pub use npc_ui::{draw_bank, draw_npc_dialog, draw_quest_tracker, draw_quests, draw_shop, BankView, DialogView, NpcUi, QuestEntry, QuestState, QuestView, ShopEntry, ShopView, TrackedQuest};
 
 /// Fenêtres de guilde d'Archonia (voir `hud_guild.rs`).
-const GUILD_WINDOWS: [&str; 18] = [
+const GUILD_WINDOWS: [&str; 19] = [
     "Guild_Main",
+    "Guild_Rename",
     "Guild_Create",
     "Guild_Destroy",
     "Guild_Create_Request",
@@ -432,7 +433,8 @@ pub enum MinimapUi {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MinimapIcon {
     /// 0 PNJ (`Main_Minimap_Pos_NPC0`, 10 px), 1 quête proposée (`…_NPC2`, 16 px), 2 quête à rendre
-    /// (`…_NPC1`, 16 px), 3 / 4 objets de siège (`…_Siege0` 17 px, `…_Siege1` 20 px).
+    /// (`…_NPC1`, 16 px), 3 / 4 objets de siège (`…_Siege0` 17 px, `…_Siege1` 20 px), 5 membre du groupe
+    /// (`…_Member`, 8 px, FUN_1408d5db0).
     pub kind: u8,
     pub pos: Vec3,
 }
@@ -445,6 +447,7 @@ impl MinimapIcon {
             2 => ("Main_Minimap_Pos_NPC1.png", 16.0),
             3 => ("Main_Minimap_Pos_Siege0.png", 17.0),
             4 => ("Main_Minimap_Pos_Siege1.png", 20.0),
+            5 => ("Main_Minimap_Pos_Member.png", 8.0),
             _ => ("Main_Minimap_Pos_NPC0.png", 10.0),
         }
     }
@@ -513,6 +516,18 @@ pub struct HudTarget {
     pub name: String,
     pub hp: Option<i32>,
     pub is_player_character: bool,
+    /// Modèle (race et classe d'un joueur : icônes `TargetRace_*` et `TargetClass_*`).
+    pub tid: i32,
+}
+
+/// Texture d'un contrôle dont le nom contient `key` (casse ignorée), avec les graphies d'Archonia
+/// (`TargetWindow_Class_Socerer`, `…_Race_Dragonscion`).
+fn texture_named(c: &UiControl, key: &str) -> Option<String> {
+    let k = key.to_ascii_lowercase().replace("sorcerer", "socerer");
+    if k.is_empty() {
+        return None;
+    }
+    c.textures.iter().map(|(_, n)| n).find(|n| n.to_ascii_lowercase().trim_end_matches(".png").ends_with(&format!("_{k}"))).cloned()
 }
 
 /// Données de la scène utiles au HUD.
@@ -1202,6 +1217,21 @@ pub fn draw_inventory(
                             if resp.clicked() {
                                 out.push(ItemUi::CashInventory);
                             }
+                        } else if c.name == "CONTROL_Inven_AllItemSell" {
+                            // `Inventory_SellAllInventoryItem` : tout le sac au marchand ouvert (voir `app_npc.rs`).
+                            if resp.clicked() {
+                                out.push(ItemUi::SellAll(2));
+                            }
+                        } else if c.name == "CONTROL_LockButton" {
+                            // `1:3:0:1:UI_ItemLock` : fenêtre du verrou (voir `app_petbag.rs`).
+                            if resp.clicked() {
+                                out.push(ItemUi::ItemLock);
+                            }
+                        } else if c.name == "CONTROL_ExpandedButton" {
+                            // `ExpandedInventory_UIUpdate` : inventaire étendu (voir `app_petbag.rs`).
+                            if resp.clicked() {
+                                out.push(ItemUi::ExpandedInventory);
+                            }
                         } else {
                             resp.on_hover_text("Pas encore disponible dans ArchRust");
                         }
@@ -1333,6 +1363,10 @@ pub fn chat_bar(ctx: &egui::Context, hud: &mut HudState, assets: &Assets, privat
 /// l'envoie pas) ; sans PV connus, la jauge est pleine.
 fn draw_target(ctx: &egui::Context, hud: &mut HudState, assets: &Assets, painter: &egui::Painter, layout: &Layout, w: &UiWindow, t: &HudTarget) {
     let origin = layout.window_origin(w);
+    // Joueur : événements `TargetRace_*` (icône de gauche) et `TargetClass_*` (icône de droite) ; autre cible :
+    // `TargetInfoAttrNone` et `TargetInfoOn` (textures choisies par leur nom : les index des actions ne suivent pas
+    // l'ordre des listes de textures).
+    let (race, class) = if t.is_player_character { crate::login_settings::template_identity(assets, t.tid) } else { ("", String::new()) };
     let s = layout.scale;
     let ratio = match t.hp {
         Some(hp) => {
@@ -1354,9 +1388,16 @@ fn draw_target(ctx: &egui::Context, hud: &mut HudState, assets: &Assets, painter
                 }
             }
             (1, "CONTROL_10624") => {
-                // Icône de droite : 2 = TargetInfo_On (cible présente).
-                let tex = c.textures.iter().find(|(i, _)| *i == 2).or(c.textures.first()).map(|(_, n)| n.clone());
-                if let Some(tex) = tex {
+                // Icône de droite : classe du joueur, sinon 2 = TargetInfo_On (cible présente).
+                let on = c.textures.iter().find(|(i, _)| *i == 2).or(c.textures.first()).map(|(_, n)| n.clone());
+                if let Some(tex) = texture_named(c, &class).or(on) {
+                    control_image(ctx, hud, assets, painter, rect, c.size, &tex, 1.0);
+                }
+            }
+            (1, "CONTROL_4976") => {
+                // Icône de gauche : race du joueur, sinon TargetInfo_Attr_None.
+                let none = texture_named(c, "None").or_else(|| c.textures.first().map(|(_, n)| n.clone()));
+                if let Some(tex) = texture_named(c, race).or(none) {
                     control_image(ctx, hud, assets, painter, rect, c.size, &tex, 1.0);
                 }
             }
@@ -2072,6 +2113,23 @@ mod minimap_cursor_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icones_de_la_cible_par_leur_nom() {
+        let c = UiControl {
+            textures: ["TargetInfo_Off.png", "TargetInfo_On.png", "TargetWindow_Class_Socerer.png", "TargetWindow_Class_Knight.png", "TargetWindow_Race_Dragonscion.png"]
+                .iter()
+                .enumerate()
+                .map(|(i, n)| (i as u32 + 1, n.to_string()))
+                .collect(),
+            ..Default::default()
+        };
+        assert_eq!(texture_named(&c, "Sorcerer").as_deref(), Some("TargetWindow_Class_Socerer.png"));
+        assert_eq!(texture_named(&c, "knight").as_deref(), Some("TargetWindow_Class_Knight.png"));
+        assert_eq!(texture_named(&c, "DragonScion").as_deref(), Some("TargetWindow_Race_Dragonscion.png"));
+        assert_eq!(texture_named(&c, "On").as_deref(), Some("TargetInfo_On.png"));
+        assert_eq!(texture_named(&c, ""), None);
+    }
 
     #[test]
     fn courbe_d_experience_en_64_bits() {

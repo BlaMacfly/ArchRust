@@ -91,6 +91,8 @@ pub mod op {
     pub const JOINT_DETAIL: i8 = 44;
     pub const HOSTILE_DETAIL: i8 = 45;
     pub const LEAVE_ALLOW: i8 = 29;
+    /// Nouveau nom de guilde (C → S et S → C) : CID (1), nouveau nom (2), ancien nom (3).
+    pub const RENAME: i8 = 30;
     pub const CLASS_SOCIETY: i8 = 48;
 }
 
@@ -509,6 +511,8 @@ pub enum GuildEvent {
     /// Lien d'un personnage à sa guilde (le joueur ou un autre en vue).
     Linked { cid: i32, guild: String, member: Option<GuildMember>, mark: (i32, i32) },
     Notice { guild: String, text: String },
+    /// La guilde `old` s'appelle désormais `new` (op 30).
+    Renamed { old: String, new: String },
     /// Message système : code, textes, nombre.
     System { code: i32, text: String, text2: String, number: i64, number2: i64 },
     /// Combattant mis à jour (op 26) : sa guilde (celle du mini), lui et ses points.
@@ -665,6 +669,7 @@ pub fn translate(packet_type: u8, values: &[Option<Value>], raw: &[u8]) -> Optio
             mark: (int(values, 22).unwrap_or(0) as i32, int(values, 23).unwrap_or(0) as i32),
         },
         op::BUY_GUILDMARK | op::BUY_GUILDMARK_FORCE => GuildEvent::MarkBought { guild, tid: int(values, 22).unwrap_or(0) as i32, color: int(values, 23).unwrap_or(0) as i32 },
+        op::RENAME => GuildEvent::Renamed { old: text(values, 3), new: guild },
         op::UPDATE_NOTICE => GuildEvent::Notice {
             guild,
             text: values.get(10).and_then(Option::as_ref).and_then(Value::as_bytes).map(cp1252).unwrap_or_default(),
@@ -713,6 +718,8 @@ pub enum GuildCommand {
     Kick { guild: String, name: String },
     Destroy { guild: String, password: String },
     Notice { guild: String, text: String },
+    /// Le chef renomme la guilde `old` en `new` (op 30, `Guild_Rename`).
+    Rename { old: String, new: String },
     /// Le chef agrandit la guilde à `max` places (op 7).
     IncreaseMax { guild: String, max: i32 },
     /// Le chef défie la guilde `enemy` (op 15) : type, durée en secondes, effectif (types 3 et 4).
@@ -874,6 +881,7 @@ pub fn command_packet(cmd: &GuildCommand, me: i32) -> (&'static Schema, Vec<Opti
         GuildCommand::Destroy { guild, password } => packet(op::DESTROY, guild, vec![(9, Value::str(password.as_bytes()))]),
         GuildCommand::Notice { guild, text } => packet(op::UPDATE_NOTICE, guild, vec![(10, Value::Block(to_cp1252(text)))]),
         GuildCommand::IncreaseMax { guild, max } => packet(op::UPDATE_MAX_MEMBER_COUNT, guild, vec![(7, Value::I32(*max))]),
+        GuildCommand::Rename { old, new } => packet(op::RENAME, new, vec![(3, Value::str(old.as_bytes()))]),
         GuildCommand::ListPage { page } => {
             let l = mini::GUILD_LIST;
             let list = Value::Packet(build_mini(l, &sparse(l, &[(1, Value::I32(*page))])).unwrap_or_default());
@@ -947,6 +955,8 @@ pub enum GuildNotice {
     Battle,
     /// Alliées ou hostiles changées.
     Relations,
+    /// La guilde du joueur a changé de nom (le nouveau).
+    Renamed(String),
 }
 
 /// État de la guilde du joueur et des liens connus des autres personnages.
@@ -1079,6 +1089,21 @@ impl GuildState {
                 let info = self.info.as_mut().filter(|i| i.name.eq_ignore_ascii_case(guild))?;
                 info.notice = text.clone();
                 Some(GuildNotice::NoticeChanged)
+            }
+            // Liens et emblème connus passent au nouveau nom ; la guilde du joueur aussi.
+            GuildEvent::Renamed { old, new } => {
+                if old.is_empty() || new.is_empty() {
+                    return None;
+                }
+                for g in self.links.values_mut().filter(|g| g.eq_ignore_ascii_case(old)) {
+                    *g = new.clone();
+                }
+                if let Some(mark) = self.marks.remove(&old.to_lowercase()) {
+                    self.marks.insert(new.to_lowercase(), mark);
+                }
+                let info = self.info.as_mut().filter(|i| i.name.eq_ignore_ascii_case(old))?;
+                info.name = new.clone();
+                Some(GuildNotice::Renamed(new.clone()))
             }
             GuildEvent::Joint { guild, other, date, role } => {
                 if !mine(guild, self) {
@@ -1294,6 +1319,24 @@ mod tests {
         assert_eq!(s.apply(&ev, "Alice", 7), Some(GuildNotice::Battle));
         assert_eq!(s.battle.as_ref().map(|b| b.round), Some(3));
         assert_eq!(guild(&[(0, Value::I8(42)), (2, Value::str("Lames"))]), GuildEvent::HostileLeaveRejected { guild: "Lames".into() });
+    }
+
+    #[test]
+    fn nouveau_nom() {
+        let (s, v) = command_packet(&GuildCommand::Rename { old: "Lames".into(), new: "Epees".into() }, 7);
+        let raw = archrust_protocol::packet::build_packet(s, &v).unwrap();
+        let p = archrust_protocol::packet::decode_packet(main::GUILD, &raw).unwrap();
+        assert_eq!((int(&p.values, 0), int(&p.values, 1), text(&p.values, 2).as_str(), text(&p.values, 3).as_str()), (Some(30), Some(7), "Epees", "Lames"));
+        let ev = guild(&[(0, Value::I8(30)), (1, Value::I32(7)), (2, Value::str("Epees")), (3, Value::str("Lames"))]);
+        assert_eq!(ev, GuildEvent::Renamed { old: "Lames".into(), new: "Epees".into() });
+        let mut st = GuildState { info: Some(GuildInfo { name: "Lames".into(), ..Default::default() }), ..Default::default() };
+        st.links.insert(7, "Lames".into());
+        st.links.insert(9, "Autre".into());
+        st.marks.insert("lames".into(), (3, 4));
+        assert_eq!(st.apply(&ev, "Alice", 7), Some(GuildNotice::Renamed("Epees".into())));
+        assert_eq!((st.name(), st.links[&7].as_str(), st.links[&9].as_str(), st.marks.get("epees")), ("Epees", "Epees", "Autre", Some(&(3, 4))));
+        // Op 0 qui suit sous le nouveau nom : même guilde, membres gardés.
+        assert_eq!(st.apply(&GuildEvent::Guild(GuildInfo { name: "Epees".into(), ..Default::default() }), "Alice", 7), None);
     }
 
     #[test]

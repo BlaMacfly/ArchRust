@@ -90,6 +90,8 @@ pub enum TradeCommand {
     Ready,
     /// Or proposé (`UI_PrivateTrade_Money`).
     Money(i64),
+    /// Pièces Chantra proposées (`UI_PrivateTrade_Cash`, op 26, champ 5).
+    Cash(i64),
 }
 
 /// Paquets reçus.
@@ -153,6 +155,7 @@ pub fn command_packet(cmd: &TradeCommand, me: i32) -> (&'static Schema, Vec<Opti
         TradeCommand::Unlock => simple(op::UNLOCK),
         TradeCommand::Ready => simple(op::READY),
         TradeCommand::Money(amount) => sparse(s, &[(0, Value::I8(op::UPDATE_MONEY)), (1, Value::I32(me)), (5, Value::I64(*amount))]),
+        TradeCommand::Cash(amount) => sparse(s, &[(0, Value::I8(op::UPDATE_CC)), (1, Value::I32(me)), (5, Value::I64(*amount))]),
     };
     (s, values)
 }
@@ -222,6 +225,8 @@ mod tests {
         }
         let v = roundtrip(s, &command_packet(&TradeCommand::Money(500), 42).1);
         assert_eq!((int(&v, 0), int(&v, 5)), (Some(23), Some(500)));
+        let v = roundtrip(s, &command_packet(&TradeCommand::Cash(70), 42).1);
+        assert_eq!((int(&v, 0), int(&v, 1), int(&v, 5)), (Some(26), Some(42), Some(70)), "pièces Chantra : op 26");
     }
 
     #[test]

@@ -31,12 +31,16 @@ pub mod op {
     pub const UPDATE_USE_TIME: u8 = 26;
     /// Ramassage automatique du sac du familier.
     pub const AUTO_PICK: u8 = 30;
+    /// Drapeaux de statut (champ 19) : demande de verrou, drapeaux de l'objet.
+    pub const STATUS_FLAG: u8 = 36;
 }
 
 /// Statuts AgpmItem.
 pub mod status {
     /// Sac du familier.
     pub const SUB_INVENTORY: i8 = 13;
+    /// Inventaire étendu (sac d'inventaire de l'inventaire Cash).
+    pub const CHARGING_INVENTORY: i8 = 15;
     /// Inventaire Cash.
     pub const CASH_INVENTORY: i8 = 51;
 }
@@ -74,13 +78,22 @@ pub enum PetBagEvent {
     Cash { iid: i32, state: CashState, refresh: bool },
     /// Ramassage automatique (op 30).
     AutoPick { iid: i32, on: bool },
+    /// Drapeaux de statut d'un objet (op 36, champ 19) : verrouillé au bit 0x2000.
+    Locked { iid: i32, locked: bool },
 }
+
+/// Drapeau « verrouillé » du champ 19 (Archonia : bit 0x2000, info-bulle « Item_Locked_Type »).
+pub const STATUS_FLAG_LOCKED: i32 = 0x2000;
 
 /// Demandes du moteur.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PetBagCommand {
     /// Ranger un objet dans le sac du familier : case, `[sac, -1, -1]` (onglet), ou place choisie par le serveur.
     Store { iid: i32, grid: Option<[i16; 3]> },
+    /// Ranger un objet dans l'inventaire étendu (statut 15, Archonia FUN_140648270), mêmes cases.
+    StoreCharging { iid: i32, grid: Option<[i16; 3]> },
+    /// Verrouiller ou déverrouiller un objet (`UI_ItemLock`, Archonia FUN_1407c1a10 : op 36, champ 19 = 0x2000).
+    Lock { iid: i32 },
     /// Ramassage automatique (`iid` : objet du familier en cours d'utilisation).
     AutoPick { iid: i32, on: bool },
 }
@@ -148,6 +161,7 @@ pub fn translate(ptype: u8, values: &[Option<Value>]) -> Option<PetBagEvent> {
             let state = values.get(23).and_then(Option::as_ref).and_then(Value::as_bytes).and_then(decode_cash).unwrap_or_default();
             Some(PetBagEvent::Cash { iid, state, refresh: true })
         }
+        op::STATUS_FLAG => Some(PetBagEvent::Locked { iid, locked: int(values, 19).unwrap_or(0) as i32 & STATUS_FLAG_LOCKED != 0 }),
         op::AUTO_PICK => {
             let bytes = values.get(20).and_then(Option::as_ref).and_then(Value::as_bytes)?;
             let (_, v) = decode_mini(mini::ITEM_AUTO_PICK, bytes).ok()?;
@@ -166,13 +180,15 @@ fn grid_value(g: [i16; 3]) -> Value {
 pub fn command_packet(cmd: &PetBagCommand, me: i32) -> (&'static Schema, Vec<Option<Value>>) {
     let s = main::ITEM;
     let values = match cmd {
-        PetBagCommand::Store { iid, grid } => {
-            let mut v = vec![(0, Value::U8(op::UPDATE)), (1, Value::I8(status::SUB_INVENTORY)), (2, Value::I32(*iid)), (4, Value::I32(me))];
+        PetBagCommand::Store { iid, grid } | PetBagCommand::StoreCharging { iid, grid } => {
+            let to = if matches!(cmd, PetBagCommand::Store { .. }) { status::SUB_INVENTORY } else { status::CHARGING_INVENTORY };
+            let mut v = vec![(0, Value::U8(op::UPDATE)), (1, Value::I8(to)), (2, Value::I32(*iid)), (4, Value::I32(me))];
             if let Some(g) = grid {
                 v.push((7, grid_value(*g)));
             }
             sparse(s, &v)
         }
+        PetBagCommand::Lock { iid } => sparse(s, &[(0, Value::U8(op::STATUS_FLAG)), (2, Value::I32(*iid)), (4, Value::I32(me)), (19, Value::I32(STATUS_FLAG_LOCKED))]),
         PetBagCommand::AutoPick { iid, on } => sparse(s, &[(0, Value::U8(op::AUTO_PICK)), (2, Value::I32(*iid)), (4, Value::I32(me)), (20, auto_pick_value(*on))]),
     };
     (s, values)
@@ -217,5 +233,11 @@ mod tests {
         let (_, g) = decode_mini(mini::ITEM_GRID, b).unwrap();
         assert_eq!((int(&g, 0), int(&g, 1), int(&g, 2)), (Some(1), Some(-1), Some(-1)));
         assert!(command_packet(&PetBagCommand::Store { iid: 5, grid: None }, 7).1[7].is_none());
+        let (_, v) = command_packet(&PetBagCommand::StoreCharging { iid: 5, grid: Some([2, 7, 3]) }, 7);
+        assert_eq!(v[1], Some(Value::I8(15)), "inventaire étendu : statut 15");
+        let (_, v) = command_packet(&PetBagCommand::Lock { iid: 5 }, 7);
+        assert_eq!((v[0].clone(), v[2].clone(), v[19].clone()), (Some(Value::U8(36)), Some(Value::I32(5)), Some(Value::I32(0x2000))));
+        let back = sparse(main::ITEM, &[(0, Value::U8(36)), (2, Value::I32(5)), (19, Value::I32(0x2000))]);
+        assert_eq!(translate(packet_type::ITEM, &back), Some(PetBagEvent::Locked { iid: 5, locked: true }));
     }
 }

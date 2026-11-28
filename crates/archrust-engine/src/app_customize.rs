@@ -508,7 +508,7 @@ impl App {
             .iter()
             .filter_map(|(mesh, local)| {
                 let model = crate::worn::piece_model(mesh, Mat4::IDENTITY, *local, false, m.animator.as_ref())?;
-                Some(crate::render::DrawItem { mesh: mesh.clone(), model, tint: [1.0; 4], character: true })
+                Some(crate::render::DrawItem { mesh: mesh.clone(), model, tint: [1.0; 4], ambient: [0.0; 3], character: true })
             })
             .collect();
         let (eye, _) = m.camera.eye_target(&m.review);

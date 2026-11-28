@@ -36,6 +36,7 @@ pub mod login_settings;
 pub mod net;
 pub mod objects;
 pub mod options;
+pub mod post_render;
 pub mod realmlist;
 pub mod render;
 pub mod scene;

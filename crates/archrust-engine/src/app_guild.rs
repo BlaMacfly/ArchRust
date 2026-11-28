@@ -90,7 +90,13 @@
 //! `/gguerre annuler`, `/gg` (abandon) ; pour les relations : `/gliste allies|hostiles`, `/galliance guilde|quitter`,
 //! `/ghostile guilde`, `/gtreve guilde`.
 //!
-//! Non repris (ArchCore ne les gère pas ou ressource absente) : changement de nom, missions ; position
+//! * changement de nom (Guild_RenameUI_Open, FUN_1408cd290) : « Changer le nom » (`CONTROL_10138`) pour le chef
+//!   ouvre `Guild_Rename` (nom actuel, nouveau nom de 12 caractères) ; « OK » envoie l'op 30 (CID, nouveau nom,
+//!   ancien nom) ; refus 51 à 54 (`Guild_Rename_*`) ; l'op 30 en retour renomme la guilde et les liens connus,
+//!   ferme la fenêtre et affiche `Guild_Rename_Success`.
+//!
+//! Non repris : missions de guilde (onglet de la Battle Pass d'Archonia, `CGuildBattlePass`, système du serveur
+//! Archonia laissé de côté) ; position
 //! exacte de la boîte OK / Annuler ; nom de guilde au-dessus des têtes (affichage d'Archonia non établi) ;
 //! durée restante d'une demande de départ (ArchCore n'envoie pas sa date).
 
@@ -253,6 +259,8 @@ enum Win {
     Member,
     List,
     MemberSize,
+    /// `Guild_Rename` : nouveau nom (Guild_RenameUI_Open, `CONTROL_10138` de `Guild_Main`).
+    Rename,
     Mark,
     MarkConfirm,
     GBattle,
@@ -274,6 +282,7 @@ impl Win {
             Win::Member => "Guild_Member",
             Win::List => "Guild_List",
             Win::MemberSize => "Guild_MemberSize",
+            Win::Rename => "Guild_Rename",
             Win::Mark => "Guild_Mark",
             Win::MarkConfirm => "Guild_MarkConfirm",
             Win::GBattle => "Guild_GBattle",
@@ -388,6 +397,8 @@ pub struct GuildGlue {
     password: String,
     password2: String,
     destroy_password: String,
+    /// Nouveau nom saisi dans `Guild_Rename`.
+    rename: String,
     search: String,
     notice: String,
     /// Création demandée (nom, mot de passe) ; nom de la guilde dissoute pour `Guild_Destroy_Complete`.
@@ -625,6 +636,11 @@ fn system_text(d: &GuildData, code: i32, text: &str, number: i64, number2: i64) 
         94 => return Some((d.relation_refused.clone(), white)).filter(|(t, _)| !t.is_empty()),
         95 => "Guild_Store_Member_Fail",
         96 => "Guild_Destory_Keep_Fail",
+        // Nouveau nom refusé (FUN_1406a44e0).
+        51 => "Guild_Rename_Use_Special_Char",
+        52 => "Guild_Rename_Exist_Guild_ID",
+        53 => "Guild_Rename_Not_Master",
+        54 => "Guild_Rename_Imposible_Guild_ID",
         97 => "CannotLeveGuildInSiegewarArea",
         _ => return None,
     };
@@ -697,6 +713,7 @@ pub fn panel(ctx: &egui::Context, glue: &mut GuildGlue, hud: &mut HudState, asse
         Win::Member,
         Win::List,
         Win::MemberSize,
+        Win::Rename,
         Win::Mark,
         Win::MarkConfirm,
         Win::GBattle,
@@ -723,12 +740,10 @@ pub fn panel(ctx: &egui::Context, glue: &mut GuildGlue, hud: &mut HudState, asse
                 if !(master && rows.len() == 1) {
                     v.disabled.insert("GD_Main_Button_2");
                 }
-                // « Emblème » et « Augmenter la limite » : Guild_Enable_Guild_Master. Changement de nom :
-                // non géré par ArchCore.
+                // « Emblème », « Augmenter la limite » et « Changer le nom » : Guild_Enable_Guild_Master.
                 if !master {
-                    v.disabled.extend(["GD_Main_Button_3", "CONTROL_29434"]);
+                    v.disabled.extend(["GD_Main_Button_3", "CONTROL_29434", "CONTROL_10138"]);
                 }
-                v.disabled.insert("CONTROL_10138");
             }
             Win::Create => {
                 v.texts.insert("Guild_Create_Edit_Info", d.msg("Guild_Create_Text"));
@@ -907,6 +922,14 @@ pub fn panel(ctx: &egui::Context, glue: &mut GuildGlue, hud: &mut HudState, asse
                     v.disabled.insert("CONTROL_6490");
                 }
                 v.edits.push(GuildEdit { control: "CONTROL_12575", text: &mut glue.list_search, password: false, max: 32, multiline: false });
+            }
+            // Guild_RenameUI_Init : nom actuel (lecture seule), nouveau nom (12 caractères).
+            Win::Rename => {
+                v.texts.insert("CONTROL_20252", guild_name.clone());
+                v.edits.push(GuildEdit { control: "CONTROL_15141", text: &mut glue.rename, password: false, max: 12, multiline: false });
+                if !master {
+                    v.disabled.insert("CONTROL_21824");
+                }
             }
             Win::MemberSize => {
                 let max = info.as_ref().map_or(0, |i| i.max_members as i64);
@@ -1298,6 +1321,13 @@ impl App {
             }
             Some(GuildNotice::Joined | GuildNotice::NoticeChanged) => {
                 self.guild.notice = self.guild.state.info.as_ref().map(|i| i.notice.clone()).unwrap_or_default();
+            }
+            // FUN_1408cd290 : la fenêtre se ferme, « Guild_Rename_Success » s'affiche (chez le chef).
+            Some(GuildNotice::Renamed(_)) => {
+                if self.guild.open.remove(&Win::Rename) {
+                    self.guild.rename.clear();
+                    self.guild.info = self.guild.data.as_ref().map(|d| d.msg("Guild_Rename_Success"));
+                }
             }
             _ => {}
         }
@@ -1829,6 +1859,25 @@ impl App {
                 close(&mut self.guild, Win::Main);
                 self.guild.open.insert(Win::Destroy);
             }
+            // Guild_RenameUI_Open : la fenêtre remplace Guild_Main.
+            ("Guild_Main", "CONTROL_10138") => {
+                if self.my_member().is_none_or(|m| m.rank != guild::rank::MASTER) {
+                    return;
+                }
+                self.guild.rename.clear();
+                close(&mut self.guild, Win::Main);
+                self.guild.open.insert(Win::Rename);
+            }
+            // Guild_Rename_OK_Click : op 30 (le serveur juge le nom, refus 51 à 54).
+            ("Guild_Rename", "CONTROL_21824") => {
+                let new = self.guild.rename.trim().to_string();
+                let old = self.guild.state.name().to_string();
+                if new.is_empty() || old.is_empty() {
+                    return;
+                }
+                send(self.net.as_ref(), GuildCommand::Rename { old, new });
+            }
+            ("Guild_Rename", _) => close(&mut self.guild, Win::Rename),
             // Guild_Create_GuildMark (FUN_14055b920) : le chef, 10 membres au moins ; le dessin part de
             // l'emblème de la guilde (FUN_14055bcb0).
             ("Guild_Main", "GD_Main_Button_3") => {

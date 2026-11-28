@@ -609,7 +609,7 @@ impl Terrain {
                 mesh: m.clone(),
                 model: *model,
                 tint: [1.0; 4],
-                character: false,
+                ambient: [0.0; 3], character: false,
             })
             .collect()
     }

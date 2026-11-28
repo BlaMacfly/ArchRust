@@ -212,6 +212,26 @@ impl BuddyGlue {
 }
 
 /// Envoi d'une demande d'ami ou d'un ignoré par nom (`BuddyAddFriend_Click`, `BanAdd_Click`).
+/// Entrée du menu d'un joueur (ciblé, ou membre du groupe : `app_party.rs`) choisie pour `cid` / `name`.
+pub fn apply_target_action(glue: &mut BuddyGlue, assets: &Assets, ui: &mut UiState, net: Option<&NetLink>, cid: i32, name: &str, action: TargetMenuUi) {
+    match action {
+        TargetMenuUi::Invite => {
+            if let Some(net) = net {
+                net.send(Command::Party(PartyCommand::Invite { cid: Some(cid), name: None }));
+            }
+        }
+        TargetMenuUi::Trade => glue.trade_chosen = Some((cid, name.to_string())),
+        TargetMenuUi::Whisper => {
+            ui.whisper_target = Some(name.to_string());
+            ui.chat_focus = true;
+        }
+        TargetMenuUi::AddFriend => add_by_name(glue, assets, name, false, net),
+        TargetMenuUi::Ignore => add_by_name(glue, assets, name, true, net),
+        TargetMenuUi::GuildInvite => glue.guild_invite_chosen = Some(name.to_string()),
+        TargetMenuUi::Follow => glue.follow = Some(Follow { cid, last: None }),
+    }
+}
+
 fn add_by_name(glue: &mut BuddyGlue, assets: &Assets, name: &str, ban: bool, net: Option<&NetLink>) {
     let name = name.trim();
     if name.is_empty() {
@@ -357,22 +377,7 @@ pub fn panel(ctx: &egui::Context, glue: &mut BuddyGlue, target: Option<(i32, Str
             let mut chosen = Vec::new();
             crate::hud::draw_target_menu(ctx, hud, assets, &mut glue.target_menu, &entries, &mut chosen);
             for c in chosen {
-                match c {
-                    TargetMenuUi::Invite => {
-                        if let Some(net) = net {
-                            net.send(Command::Party(PartyCommand::Invite { cid: Some(cid), name: None }));
-                        }
-                    }
-                    TargetMenuUi::Trade => glue.trade_chosen = Some((cid, name.clone())),
-                    TargetMenuUi::Whisper => {
-                        ui.whisper_target = Some(name.clone());
-                        ui.chat_focus = true;
-                    }
-                    TargetMenuUi::AddFriend => add_by_name(glue, assets, &name, false, net),
-                    TargetMenuUi::Ignore => add_by_name(glue, assets, &name, true, net),
-                    TargetMenuUi::GuildInvite => glue.guild_invite_chosen = Some(name.clone()),
-                    TargetMenuUi::Follow => glue.follow = Some(Follow { cid, last: None }),
-                }
+                apply_target_action(glue, assets, ui, net, cid, &name, c);
             }
         }
         None => glue.target_menu = false,

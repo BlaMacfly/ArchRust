@@ -36,6 +36,13 @@ pub enum ItemUi {
     SalesBox,
     /// Bouton « Chantra Bag » de l'inventaire : inventaire Cash (voir `app_petbag.rs`).
     CashInventory,
+    /// Bouton « tout vendre » d'un sac, par son statut : 2 inventaire (`Inventory_SellAllInventoryItem`), 13 sac du
+    /// familier (`…SubInventoryItem`), 15 inventaire étendu (`…ChargingInventoryItem`) : voir `app_npc.rs`.
+    SellAll(i8),
+    /// Bouton « Expanded Inventory » de l'inventaire (`ExpandedInventory_UIUpdate`, voir `app_petbag.rs`).
+    ExpandedInventory,
+    /// Cadenas de l'inventaire (`CONTROL_LockButton` : fenêtre `UI_ItemLock`, voir `app_petbag.rs`).
+    ItemLock,
 }
 
 /// Objet porté et sa partie du corps (`Part` de `ItemTemplateAll.ini`).

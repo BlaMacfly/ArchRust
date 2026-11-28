@@ -13,8 +13,16 @@
 //! * `UI_SubInventory` (230 × 215, `Pet_Inven_Base.png`, « Pet Inventory ») : onglets `CONTROL_SubInv_Layer1..4_Btn`
 //!   (`INV_TAB` / `INV_TAB_SEL`, objet lâché dessus : `SubInventory_DragDropItem`), grille `CONTROL_SubInv_Grid`
 //!   2 × 4 cases de 50 px, corbeille `CONTROL_WasteBasket`, bouton `CONTROL_26077` « Auto Pick Up ON/OFF »
-//!   (`SubInventory_ToggleAutoGetDropItem`), croix `CONTROL_SubInven_X_Btn`. Écarté : `CONTROL_SubInv_AllItemSell`
-//!   « Sell All » (ajout d'Archonia).
+//!   (`SubInventory_ToggleAutoGetDropItem`), croix `CONTROL_SubInven_X_Btn`, « Sell All » `CONTROL_SubInv_AllItemSell`
+//!   (ajout d'Archonia gardé : tout le sac du familier au marchand ouvert, FUN_1407ba520, voir `app_npc.rs`).
+//!
+//! * `UI_ExpandedInventoryA` (230 × 340, petit sac : un sac de 4 × 4) et `UI_ExpandedInventoryB` (230 × 547, grand
+//!   sac : onglets `CONTROL_ExpandedInvB_Layer1..4_Btn`, grille 8 × 4, « Sell All » `CONTROL_ExpandedInvB_AllItemSell`) :
+//!   inventaire étendu (statut 15), croix `CONTROL_ExpandedInven{A,B}_X_Btn`, grille `CONTROL_ExpandedInv{A,B}_Grid`.
+//!
+//! * `UI_ItemLock` (412 × 180, ajout d'Archonia gardé) : texte `ItemLock_Header`, case `ItemLock_Grid` (objet du sac,
+//!   du sac du familier, de l'inventaire étendu ou de l'inventaire Cash lâché dessus : `ItemLock_MoveItem`), « Confirm »
+//!   `ItemLock_Confirm` (op 36, FUN_1407c1a10), croix `ItemLock_ExitBtn`.
 //!
 //! Les demandes reviennent au moteur en [`PetBagUi`] (voir `app_petbag.rs`).
 
@@ -23,7 +31,7 @@ use super::npc_ui::{button, frame, window};
 use super::*;
 
 /// Fenêtres chargées avec le HUD.
-pub(super) const PETBAG_WINDOWS: [&str; 2] = ["UI_CashInven", "UI_SubInventory"];
+pub(super) const PETBAG_WINDOWS: [&str; 5] = ["UI_CashInven", "UI_SubInventory", "UI_ExpandedInventoryA", "UI_ExpandedInventoryB", "UI_ItemLock"];
 
 /// Lignes visibles de la liste (`CINVEL_ITEM_LIST` 392 px, `List=7`).
 pub const CASH_ROWS: usize = 7;
@@ -77,6 +85,132 @@ pub enum PetBagUi {
     /// Objet lâché sur l'onglet d'un sac (`SubInventory_DragDropItem`).
     DropOnTab { drag: ItemDrag, bag: i16 },
     AutoPick,
+    /// « Sell All » (`Inventory_SellAllSubInventoryItem`).
+    SellAll,
+    /// Inventaire étendu : croix, onglet, objet lâché sur une case ou un onglet, « Sell All ».
+    CloseExpanded,
+    ExpandedLayer(i16),
+    ExpandedDrop { drag: ItemDrag, grid: [i16; 3] },
+    ExpandedDropOnTab { drag: ItemDrag, bag: i16 },
+    ExpandedSellAll,
+    /// Verrou : objet lâché sur la case, « Confirm », croix.
+    LockDrop(ItemDrag),
+    LockConfirm,
+    LockClose,
+}
+
+/// `UI_ItemLock` : l'objet posé dans la case (et son nom).
+pub fn draw_item_lock(ctx: &egui::Context, hud: &mut HudState, assets: &Assets, item: Option<&(ItemRecord, String)>, out: &mut Vec<PetBagUi>) {
+    let Some(w) = window(hud, assets, "UI_ItemLock") else { return };
+    frame(ctx, hud, assets, &w, "archonia-item-lock", |ui, hud, layout, origin, painter| {
+        let s = layout.scale;
+        let font = (11.0 * s).max(9.0);
+        let dragging = dragged(ctx).is_some();
+        for c in &w.controls {
+            let r = layout.rect(origin, c.pos, c.size);
+            match c.name.as_str() {
+                "ItemLock_Header" => control_text(painter, r, c, c.fixed_label(), font, Some(Color32::from_rgb(235, 225, 200))),
+                "ItemLock_GridTex" => {
+                    if let Some((_, t)) = c.textures.first() {
+                        control_image(ctx, hud, assets, painter, r, c.size, t, 1.0);
+                    }
+                }
+                "ItemLock_Grid" => {
+                    let resp = ui.interact(r, egui::Id::new("item-lock-cell"), egui::Sense::click_and_drag());
+                    if let Some((it, name)) = item {
+                        item_cell(ctx, hud, assets, painter, &resp, r, it, name, font, s, out);
+                    }
+                    if let Some(drag) = resp.dnd_release_payload::<ItemDrag>() {
+                        out.push(PetBagUi::LockDrop(*drag));
+                    }
+                    cell_stroke(painter, r, &resp, dragging);
+                }
+                "ItemLock_ExitBtn" => {
+                    if button(ctx, ui, hud, assets, painter, r, c, "", font, true, "item-lock-x").clicked() {
+                        out.push(PetBagUi::LockClose);
+                    }
+                }
+                "ItemLock_Confirm" => {
+                    if button(ctx, ui, hud, assets, painter, r, c, c.fixed_label(), font * 0.9, item.is_some(), "item-lock-confirm").clicked() {
+                        out.push(PetBagUi::LockConfirm);
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+}
+
+/// Contenu de l'inventaire étendu.
+pub struct ExpandedView<'a> {
+    /// Objets du sac (statut 15) et leur nom.
+    pub items: &'a [(ItemRecord, String)],
+    pub layer: i16,
+    /// Grand sac (`UI_ExpandedInventoryB`), sinon petit (`…A`).
+    pub large: bool,
+}
+
+/// `UI_ExpandedInventoryA` / `B` : inventaire étendu (Archonia FUN_1407bdbb0).
+pub fn draw_expanded_inventory(ctx: &egui::Context, hud: &mut HudState, assets: &Assets, view: &ExpandedView, out: &mut Vec<PetBagUi>) {
+    let l = if view.large { "B" } else { "A" };
+    let Some(w) = window(hud, assets, &format!("UI_ExpandedInventory{l}")) else { return };
+    let (tabs, grid_name, close, title) = (format!("CONTROL_ExpandedInv{l}_Layer"), format!("CONTROL_ExpandedInv{l}_Grid"), format!("CONTROL_ExpandedInven{l}_X_Btn"), format!("CONTROL_ExpInven{l}_Title"));
+    let layer = if view.large { view.layer } else { 0 };
+    frame(ctx, hud, assets, &w, &format!("archonia-expanded-inven-{l}"), |ui, hud, layout, origin, painter| {
+        let s = layout.scale;
+        let font = (11.0 * s).max(9.0);
+        let dragging = dragged(ctx).is_some();
+        for c in &w.controls {
+            let r = layout.rect(origin, c.pos, c.size);
+            if let Some(bag) = c.name.strip_prefix(tabs.as_str()).and_then(|n| n.strip_suffix("_Btn")).and_then(|n| n.parse::<i16>().ok()).map(|n| n - 1) {
+                let selected = bag == layer;
+                let tex = c.textures.iter().find(|(i, _)| *i == if selected { 2 } else { 1 }).or(c.textures.first()).map(|(_, n)| n.clone());
+                if let Some(t) = tex {
+                    control_image(ctx, hud, assets, painter, r, c.size, &t, 1.0);
+                }
+                let color = if selected { Color32::from_rgb(255, 230, 160) } else { Color32::from_rgb(190, 190, 190) };
+                shadow_text(painter, r.center(), Align2::CENTER_CENTER, c.fixed_label(), font, color);
+                let resp = ui.interact(r, egui::Id::new(("expanded-inven-tab", l, bag)), egui::Sense::click());
+                if resp.clicked() {
+                    out.push(PetBagUi::ExpandedLayer(bag));
+                }
+                if let Some(drag) = resp.dnd_release_payload::<ItemDrag>() {
+                    out.push(PetBagUi::ExpandedDropOnTab { drag: *drag, bag });
+                }
+                cell_stroke(painter, r, &resp, dragging);
+                continue;
+            }
+            if c.name == title {
+                control_text(painter, r, c, c.fixed_label(), font * 1.05, Some(Color32::from_rgb(235, 225, 200)));
+            } else if c.name == close {
+                if button(ctx, ui, hud, assets, painter, r, c, "", font, true, ("expanded-inven-x", l)).clicked() {
+                    out.push(PetBagUi::CloseExpanded);
+                }
+            } else if c.name == "CONTROL_ExpandedInvB_AllItemSell" {
+                if button(ctx, ui, hud, assets, painter, r, c, c.fixed_label(), font * 0.85, true, "expanded-inven-sell-all").clicked() {
+                    out.push(PetBagUi::ExpandedSellAll);
+                }
+            } else if c.name == grid_name {
+                let [gx, gy, cw, ch] = c.grid.unwrap_or([2.0, 2.0, 50.0, 50.0]);
+                let cols = ((c.size[0] + gx) / (cw + gx)).floor().max(1.0) as i16;
+                let rows = ((c.size[1] + gy) / (ch + gy)).floor().max(1.0) as i16;
+                for row in 0..rows {
+                    for col in 0..cols {
+                        let cell = layout.rect(origin, [c.pos[0] + col as f32 * (cw + gx), c.pos[1] + row as f32 * (ch + gy)], [cw, ch]);
+                        let grid = [layer, row, col];
+                        let resp = ui.interact(cell, egui::Id::new(("expanded-inven-cell", grid)), egui::Sense::click_and_drag());
+                        if let Some((item, name)) = view.items.iter().find(|(i, _)| i.grid == Some(grid)) {
+                            item_cell(ctx, hud, assets, painter, &resp, cell, item, name, font, s, out);
+                        }
+                        if let Some(drag) = resp.dnd_release_payload::<ItemDrag>() {
+                            out.push(PetBagUi::ExpandedDrop { drag: *drag, grid });
+                        }
+                        cell_stroke(painter, cell, &resp, dragging);
+                    }
+                }
+            }
+        }
+    });
 }
 
 fn dragged(ctx: &egui::Context) -> Option<ItemDrag> {
@@ -258,6 +392,11 @@ pub fn draw_sub_inventory(ctx: &egui::Context, hud: &mut HudState, assets: &Asse
                     }
                 }
                 "CONTROL_WasteBasket" => waste(ctx, ui, hud, assets, painter, r, c, "sub-inven-waste", out),
+                "CONTROL_SubInv_AllItemSell" => {
+                    if button(ctx, ui, hud, assets, painter, r, c, c.fixed_label(), font * 0.85, true, "sub-inven-sell-all").clicked() {
+                        out.push(PetBagUi::SellAll);
+                    }
+                }
                 "CONTROL_26077" => {
                     if state_button(ctx, ui, hud, assets, painter, r, c, &view.auto_label, font * 0.85, true, "sub-inven-autopick").clicked() {
                         out.push(PetBagUi::AutoPick);

@@ -126,8 +126,8 @@ pub struct VideoOptions {
     /// `WideView` (`OP_WideView`, « Large », Oui/Non, FUN_1407080f0). Enregistré seulement : Archonia range le drapeau en
     /// `caméra+0x770` et recalcule la projection à angle inchangé (`FUN_1404a6ad0`, `FUN_1404a6920`).
     pub wide_view: bool,
-    /// `Bloom` (`OP_Bloom`, libellé « Luminosité » de la fenêtre, 0 à 4 : `Option_Msg_OFF`, `TYPE1` à `TYPE4`, FUN_140705400). Recopie `AutoExposure`. Enregistré
-    /// seulement : traitement AgcmPostFX (`+0x1798`), que le rendu d'ArchRust n'a pas.
+    /// `Bloom` (`OP_Bloom`, libellé « Luminosité » de la fenêtre, 0 à 4 : `Option_Msg_OFF`, `TYPE1` à `TYPE4`, FUN_140705400). Recopie `AutoExposure`. Bloom
+    /// d'AgcmPostFX (`+0x1798`, FUN_14070f1a0) : 1 et 2 montent les passes de `post_render.rs`, les autres rien.
     pub bloom: u8,
     /// `AutoExposure` (`OP_AutoExposure`, libellé « Bloom » de la fenêtre, FUN_140705180) : passe `Light_Adapt` d'AgcmPostFX
     /// (`FUN_14070ee50`). Enregistré seulement.
@@ -137,7 +137,8 @@ pub struct VideoOptions {
     pub mat_effect: bool,
     /// `ImpactFX` (`OP_Impact`, FUN_140706430) : AgcmPostFX lancé ou arrêté (`FUN_140710eb0`). Enregistré seulement.
     pub impact_fx: bool,
-    /// `GlowIntensity` (`OP_BloomVal`, 0 à 100, défaut de `COption.ini` : 20). Enregistré seulement.
+    /// `GlowIntensity` (`OP_BloomVal`, 0 à 100, défaut de `COption.ini` : 20) : paramètre du même nom du bloom, valeur
+    /// × 0,01 (FUN_14070f530, voir `post_render.rs`).
     pub glow_intensity: u8,
     /// `AUTOTUNING` (`OP_SpeedTuning`, « Optimiser la vitesse du jeu ») : réglage automatique d'AgcmTuner, coupé par
     /// `AutoExposure`, `MatEffect` et `ImpactFX` (`FUN_14070ee50`, `FUN_140711210`, `FUN_140710eb0`). Enregistré seulement.

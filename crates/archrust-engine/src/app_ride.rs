@@ -362,7 +362,7 @@ impl RideGlue {
             }
             let world = mount_world(e.model_matrix(), m.scale);
             for (mesh, local) in &m.meshes {
-                out.push(DrawItem { mesh: mesh.clone(), model: world * *local, tint: [1.0; 4], character: true });
+                out.push(DrawItem { mesh: mesh.clone(), model: world * *local, tint: [1.0; 4], ambient: [0.0; 3], character: true });
             }
         }
         out

@@ -35,6 +35,21 @@ pub const AGCM_OBJECT_MARKER: u32 = 0x1_0000;
 pub const APM_OBJECT_BLOCKING: u32 = 0x100;
 pub const APM_OBJECT_RIDABLE: u32 = 0x200;
 
+/// Ambiante ajoutée aux objets posés à certaines positions (teinte arc-en-ciel des objets du monde à quêtes).
+#[derive(Debug, Clone, Default)]
+pub struct ObjectTint {
+    pub at: Vec<Vec3>,
+    pub ambient: [f32; 3],
+}
+
+impl ObjectTint {
+    /// Ambiante d'un objet posé en `pos` : celle de la teinte s'il est l'un des objets visés (à 5 unités près au sol).
+    pub fn of(&self, pos: Vec3) -> [f32; 3] {
+        let hit = self.at.iter().any(|p| (p.x - pos.x).abs() < 5.0 && (p.z - pos.z).abs() < 5.0);
+        if hit { self.ambient } else { [0.0; 3] }
+    }
+}
+
 /// Objet placé, avant chargement de son modèle.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Placement {
@@ -885,8 +900,9 @@ impl WorldObjects {
         out
     }
 
-    /// Objets à dessiner à moins de `max_distance` de `eye`.
-    pub fn draw_items(&self, eye: Vec3, max_distance: f32) -> Vec<DrawItem> {
+    /// Objets à dessiner à moins de `max_distance` de `eye` ; ceux posés à une position de `tint` reçoivent son
+    /// ambiante.
+    pub fn draw_items(&self, eye: Vec3, max_distance: f32, tint: &ObjectTint) -> Vec<DrawItem> {
         let mut out = Vec::new();
         if let Some(lod) = &self.lod {
             for (model, world) in self.lod_placed.values().flatten() {
@@ -895,10 +911,11 @@ impl WorldObjects {
                     continue;
                 }
                 let Some(meshes) = model.meshes(lod, distance, self.lod_factor) else { continue };
-                out.extend(meshes.iter().map(|(mesh, local)| DrawItem { mesh: mesh.clone(), model: *world * *local, tint: [1.0; 4], character: false }));
+                let ambient = tint.of(world.w_axis.truncate());
+                out.extend(meshes.iter().map(|(mesh, local)| DrawItem { mesh: mesh.clone(), model: *world * *local, tint: [1.0; 4], ambient, character: false }));
             }
         }
-        self.decor.draw_items(eye, max_distance, &mut out);
+        self.decor.draw_items(eye, max_distance, tint, &mut out);
         for meshes in self.sectors.values() {
             for (mesh, model) in meshes {
                 let center = model.transform_point3(mesh.bounds_center);
@@ -909,7 +926,7 @@ impl WorldObjects {
                     mesh: mesh.clone(),
                     model: *model,
                     tint: [1.0; 4],
-                    character: false,
+                    ambient: tint.of(model.w_axis.truncate()), character: false,
                 });
             }
         }

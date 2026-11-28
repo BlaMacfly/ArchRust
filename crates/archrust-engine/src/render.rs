@@ -138,12 +138,18 @@ struct InstanceUniform {
     /// rotation ; sélection V et poids (0 : sans lueur) ; spéculaire et temps ; ambiante et diffuse
     /// du matériau.
     glow: [[f32; 4]; 6],
+    /// Ambiante ajoutée (`DrawItem::ambient`).
+    ambient: [f32; 4],
 }
+
+// Le cache des envois (`render_upload_cache.rs`) compare des blocs de cette taille.
+const _: () = assert!(std::mem::size_of::<InstanceUniform>() == upload_cache::SIZE);
 
 impl InstanceUniform {
     fn new(item: &DrawItem, time: f32) -> Self {
         let glow = item.mesh.glow.lock().unwrap().as_ref().map_or([[0.0; 4]; 6], |g| g.uniform(time));
-        InstanceUniform { model: item.model.to_cols_array_2d(), color: item.tint, glow }
+        let [r, g, b] = item.ambient;
+        InstanceUniform { model: item.model.to_cols_array_2d(), color: item.tint, glow, ambient: [r, g, b, 0.0] }
     }
 }
 
@@ -238,6 +244,9 @@ pub struct DrawItem {
     pub mesh: Arc<Mesh>,
     pub model: Mat4,
     pub tint: [f32; 4],
+    /// Lumière ambiante ajoutée à celle de la scène pour ce modèle (teinte arc-en-ciel des objets du monde à quêtes,
+    /// `app_quest_object.rs`) ; nulle d'ordinaire.
+    pub ambient: [f32; 3],
     /// Pièce d'un personnage ou d'une créature : faces arrière cachées (voir `pipeline_culled`), qu'elle
     /// soit skinnée ou rigide (chapeau, arme, ailes accrochés à un os).
     pub character: bool,
@@ -302,6 +311,9 @@ pub struct Renderer {
     pub shadow_uv: Option<Mat4>,
     /// Horloge des lueurs d'armure (`Time` d'`uvAnim.fx`, en secondes).
     started: std::time::Instant,
+    /// Bloom d'Archonia (`OP_Bloom`, `OP_BloomVal`, voir `post_render`) : réglage de l'image et ses passes.
+    pub bloom: crate::post_render::BloomSettings,
+    post: crate::post_render::PostRenderer,
 }
 
 impl Renderer {
@@ -564,6 +576,7 @@ impl Renderer {
         textures.insert("__white".to_string(), white.clone());
         let sky = crate::sky_render::SkyRenderer::new(&device, format, &globals_layout, &texture_layout, Vertex::layout());
         let world_renderer = crate::world_render::WorldRenderer::new(&device, format, &globals_layout, &texture_layout);
+        let post = crate::post_render::PostRenderer::new(&device, format);
         Ok(Renderer {
             device,
             queue,
@@ -608,6 +621,8 @@ impl Renderer {
             shadow_request: None,
             shadow_uv: None,
             started: std::time::Instant::now(),
+            bloom: Default::default(),
+            post,
         })
     }
 
@@ -1044,15 +1059,18 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
+        // Bloom monté : scène et reflets dans une cible intermédiaire, composée dans la fenêtre avant l'interface.
+        self.post.prepare(&self.device, &self.queue, self.bloom, self.config.width, self.config.height);
         // Ombres projetées : prise refaite avant la scène quand elle est demandée (voir `shadow`).
         if let Some(request) = self.shadow_request.take() {
             self.shadow.encode(&self.device, &self.queue, &mut encoder, &request, &self.textures, &self.white);
         }
+        let scene_view = self.post.scene_target().unwrap_or(&view);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("scene"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
+                    view: scene_view,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(self.clear_color),
@@ -1150,7 +1168,7 @@ impl Renderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("flares"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
+                    view: scene_view,
                     resolve_target: None,
                     ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
                 })],
@@ -1161,6 +1179,7 @@ impl Renderer {
             let groups: Vec<&wgpu::BindGroup> = flare_textures.iter().map(|t| &t.bind_group).collect();
             self.sky.draw_flares(&mut pass, &self.globals_bg, &depth_bg, &groups);
         }
+        self.post.encode(&mut encoder, self.bloom, &view);
         ui(&self.device, &self.queue, &mut encoder, &view);
         let capture = if self.capture_next {
             self.capture_next = false;
@@ -1326,6 +1345,20 @@ fn bounds(vertices: &[Vertex]) -> (Vec3, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Shader principal valide (naga), et son bloc d'instance de la taille d'`InstanceUniform`.
+    #[test]
+    fn shader_principal_valide() {
+        let src = include_str!("shader.wgsl");
+        let module = wgpu::naga::front::wgsl::parse_str(src).unwrap_or_else(|e| panic!("{}", e.emit_to_string(src)));
+        wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(), wgpu::naga::valid::Capabilities::default())
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{e:?}"));
+        let inst = module.types.iter().find(|(_, t)| t.name.as_deref() == Some("Instance")).expect("struct Instance");
+        if let wgpu::naga::TypeInner::Struct { span, .. } = inst.1.inner {
+            assert_eq!(span as usize, std::mem::size_of::<InstanceUniform>());
+        }
+    }
 
     /// Lumières ponctuelles : au plus seize dans les tableaux des shaders, taille de `Globals` multiple de 16.
     #[test]

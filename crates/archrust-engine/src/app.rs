@@ -1614,8 +1614,10 @@ impl App {
                 }
                 let hp = factors.and_then(|f| f.hp).or(stats.as_ref().and_then(|s| s.hp));
                 let (walk, run) = stats.as_ref().map_or((None, None), |s| (s.walk_speed, s.run_speed));
+                let attack = stats.as_ref().and_then(|s| s.factors.get(&(archrust_netclient::world::factor_part::ATTACK, 2)).copied());
                 if let Some(player) = self.player.as_mut().filter(|p| p.cid == cid) {
                     player.speeds.learn(walk, run);
+                    player.speeds.learn_attack(attack);
                     if let Some(position) = position {
                         player.position = position;
                     }
@@ -1627,6 +1629,7 @@ impl App {
                     }
                 } else if let Some(entity) = self.entities.iter_mut().find(|e| e.cid == cid) {
                     entity.speeds.learn(walk, run);
+                    entity.speeds.learn_attack(attack);
                     if let Some(position) = position {
                         entity.position = position;
                     }
@@ -1662,7 +1665,7 @@ impl App {
                     return;
                 }
                 // Sac du familier indisponible : objet du statut 13 ignoré (voir `app_petbag.rs`).
-                if self.petbag_ignores(&item) {
+                if self.petbag_ignores(&item) || self.charging_ignores(&item) {
                     return;
                 }
                 if item.operation == 1
@@ -1739,6 +1742,7 @@ impl App {
                 }
                 let mut speeds = crate::scene::Speeds::default();
                 speeds.learn(c.stats.as_ref().and_then(|s| s.walk_speed), c.stats.as_ref().and_then(|s| s.run_speed));
+                speeds.learn_attack(c.stats.as_ref().and_then(|s| s.factors.get(&(archrust_netclient::world::factor_part::ATTACK, 2)).copied()));
                 let fallback = self.gpu.as_ref().map(|g| g.marker.clone());
                 // Chaque entité en vue reçoit son modèle (plus de limite : au-delà de 64, les
                 // créatures étaient remplacées par la boîte de repère). La boîte ne reste qu'en
@@ -2444,6 +2448,7 @@ impl App {
             }
             if let Some((_, Some(a))) = &mut self.player_animator {
                 // Seuil de pose nul : suit chaque image sans arrondi de période à 60/144 Hz.
+                a.set_speeds(p.speeds.run_value(), p.speeds.attack);
                 a.update(&self.assets, &gpu.renderer, dt, Self::is_moving(p), p.speeds.fast || p.speeds.riding, f32::INFINITY);
             }
         }
@@ -2462,6 +2467,7 @@ impl App {
             if let (Some((_, Some(a))), true) = (self.animators.get_mut(&e.cid), near) {
                 let shown = frustum.sphere(e.position + Vec3::Y * 100.0, 400.0);
                 let hz = if !shown { 0.0 } else if close { f32::INFINITY } else { 30.0 };
+                a.set_speeds(e.speeds.run_value(), e.speeds.attack);
                 a.update(&self.assets, &gpu.renderer, dt, Self::is_moving(e), e.speeds.fast || e.speeds.riding, hz);
             }
         }
@@ -2947,7 +2953,7 @@ impl App {
                         .iter()
                         .find(|e| e.cid == cid)
                         .or(self.player.as_ref().filter(|p| p.cid == cid))
-                        .map(|e| crate::hud::HudTarget { cid, name: e.name.clone(), hp: e.hp, is_player_character: e.is_player })
+                        .map(|e| crate::hud::HudTarget { cid, name: e.name.clone(), hp: e.hp, is_player_character: e.is_player, tid: e.tid })
                 });
                 let hud_scene = crate::hud::HudScene {
                     minimap_icons: minimap_icons.clone(),
@@ -3059,6 +3065,10 @@ impl App {
                 items_glue::panel(ctx, &mut self.item_ui, std::mem::take(&mut item_requests), &self.items, &mut self.hud, &self.assets, self.net.as_ref(), &mut self.ui);
                 // Groupe : bouton, fenêtre des membres, invitations reçues.
                 party_glue::panel(ctx, &mut self.party, &party_view, self.net.as_ref(), &mut self.ui, &mut self.hud, &self.assets);
+                // Menu d'un membre : échange, chuchotement, ami, ignorer, guilde, suivre (voir `app_buddy.rs`).
+                for (cid, name, action) in std::mem::take(&mut self.party.member_actions) {
+                    buddy_glue::apply_target_action(&mut self.buddy, &self.assets, &mut self.ui, self.net.as_ref(), cid, &name, action);
+                }
                 if let Some(cid) = self.party.pending_select.take() {
                     self.addons.set_target(Some(cid));
                 }
@@ -3216,7 +3226,7 @@ impl App {
         }
         let ground = self.terrain.ground_meshes();
         let mut items: Vec<DrawItem> = self.terrain.draw_items();
-        items.extend(self.objects.draw_items(self.camera.eye(), object_distance));
+        items.extend(self.objects.draw_items(self.camera.eye(), object_distance, &self.quest_objects.rainbow()));
         if items.is_empty() && ground.is_empty() {
             items.push(DrawItem {
                 mesh: gpu.ground.clone(),
@@ -3226,7 +3236,7 @@ impl App {
                     self.camera.target.z,
                 )),
                 tint: [1.0; 4],
-                character: false,
+                ambient: [0.0; 3], character: false,
             });
         }
         // L'aperçu (`--preview`) est posé à l'origine, comme le personnage local du mode sans client.
@@ -3235,7 +3245,7 @@ impl App {
                 mesh: mesh.clone(),
                 model: *local,
                 tint: [1.0; 4],
-                character: true,
+                ambient: [0.0; 3], character: true,
             });
         }
         if let Some(p) = &self.player {
@@ -3249,7 +3259,7 @@ impl App {
                     mesh: mesh.clone(),
                     model,
                     tint: self.addons.unit_tint(p.cid).unwrap_or([1.0; 4]),
-                    character: true,
+                    ambient: [0.0; 3], character: true,
                 });
             }
         }
@@ -3268,7 +3278,7 @@ impl App {
                     mesh: mesh.clone(),
                     model,
                     tint: self.addons.unit_tint(e.cid).unwrap_or([1.0; 4]),
-                    character: true,
+                    ambient: [0.0; 3], character: true,
                 });
             }
         }
@@ -3285,6 +3295,8 @@ impl App {
                 gpu.renderer.capture_next = true;
             }
         }
+        // Bloom d'Archonia (`OP_Bloom`, `OP_BloomVal`) : passes AgcmPostFX de `post_render`.
+        gpu.renderer.bloom = crate::post_render::BloomSettings::from_options(self.options.video.bloom, self.options.video.glow_intensity);
         let egui_renderer = &mut gpu.egui_renderer;
         gpu.renderer.render(
             view_proj,
