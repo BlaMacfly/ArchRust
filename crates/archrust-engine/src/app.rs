@@ -2581,8 +2581,9 @@ impl App {
             .filter_map(|e| {
                 let dist = (e.position - player.position).length();
                 (dist <= crate::targeting::TAB_RANGE).then(|| {
-                    // Le serveur ne dit pas encore qui attaque le joueur : pas de bonus « m'attaque ».
-                    crate::targeting::Candidate::new(e.cid, to_screen(e.position + Vec3::new(0.0, 100.0, 0.0)), (w, h), dist, false)
+                    // « M'attaque » : a frappé le joueur depuis moins de 10 s (coups reçus, `app_combat.rs`).
+                    let fighting_me = self.combat.attacked_by.get(&e.cid).is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(10));
+                    crate::targeting::Candidate::new(e.cid, to_screen(e.position + Vec3::new(0.0, 100.0, 0.0)), (w, h), dist, fighting_me)
                 })
             })
             .collect();
@@ -3050,6 +3051,9 @@ impl App {
                 morph_glue::item_requests(&mut self.morph, &self.items, &self.auction.item_flags, &mut item_requests, &mut self.hud, &self.assets, &mut self.ui);
                 // Fabrication, PNJ et compétences de production, barre de la récolte.
                 product_glue::panel(ctx, &mut self.product, &self.items, &mut self.hud, &self.assets, self.net.as_ref(), &mut self.ui);
+                for s in std::mem::take(&mut self.product.sounds) {
+                    self.audio.play_effect(s);
+                }
                 // Amis, ignorés, menu d'un joueur ciblé (voir `app_buddy.rs`) ; courrier (voir `app_mail.rs`).
                 let player_target = self.addons.target_cid().filter(|c| *c != me).and_then(|cid| self.entities.iter().find(|e| e.cid == cid && e.is_player)).map(|e| (e.cid, e.name.clone()));
                 // Entrée « Trade » du menu et fenêtres de l'échange (voir `app_trade.rs`).

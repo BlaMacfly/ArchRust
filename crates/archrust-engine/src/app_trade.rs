@@ -28,8 +28,8 @@
 //!   d'utilisation, en pause ou champ 3 ≥ 1, D pour `+0x508`) → `Item_TradeFailForUsingCashItem` ; objets de la
 //!   grille Ex : AGPMITEM statut 14, qu'on ne reprend pas (comme la référence, qui ne les rend qu'à l'annulation).
 //!
-//! Écarts : ArchCore met le demandeur au champ 1 de l'op 3 (Archonia le lit au champ 2) : le champ 1 est pris quand
-//! le champ 2 est le joueur lui-même. L'op 18 reçue remet « Lock » à l'état relâché (ArchCore déverrouille aussi le
+//! Écarts : l'op 3 porte le demandeur au champ 2, comme Archonia le lit (ArchCore aussi) ; le champ 1 n'est pris que
+//! si le champ 2 manque ou est le joueur lui-même. L'op 18 reçue remet « Lock » à l'état relâché (ArchCore déverrouille aussi le
 //! partenaire ; Archonia laisserait le bouton enfoncé). Le `%s` d'`Option_Trade_Off_User` (laissé sans argument
 //! par Archonia) reçoit le nom de la cible. Les refus d'objet lié, utilisé ou non échangeable sont laissés au
 //! serveur ; ni pièces Chantra, ni sons ; le statut d'action de la cible (+0x6ae) n'est pas testé. `NotTradeThisItem`

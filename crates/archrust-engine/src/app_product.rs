@@ -25,7 +25,10 @@
 //!   « dirt » 6 de la compétence ; barre = expérience dans le niveau / expérience du niveau
 //!   (`FUN_1402a8540`, `FUN_1402a8640`).
 //!
-//! Écarts : ni sons (`U_CR_*.wav`), ni animation de la compétence pendant la fabrication, ni infobulles ;
+//! Sons (événements de l'ini) : `COMPOSE_EVENT_MAKE` `U_CR_CK.wav` au lancement d'une fabrication,
+//! `COMPOSE_EVENT_SUCCESS` / `PDSK_EVENT_SUCCESS` `U_CR_SC.wav` au succès, `PDSK_EVENT_FAIL` `U_CR_FL.wav` à l'échec d'une
+//! récolte (déclencheurs déduits des noms des événements).
+//! Écarts : ni animation de la compétence pendant la fabrication, ni infobulles ;
 //! le titre requis d'une recette (colonne `UsingMonster`, vide partout) refuse la fabrication,
 //! ArchRust ne suivant pas le titre actif.
 
@@ -404,6 +407,8 @@ pub struct ProductGlue {
     gather: Option<(i32, i32)>,
     /// Barre d'attente : début, durée, demande à envoyer.
     progress: Option<(Instant, Duration, ProductCommand)>,
+    /// Sons d'interface à jouer par le moteur (`COMPOSE_EVENT_MAKE` → `U_CR_CK.wav`).
+    pub sounds: Vec<&'static str>,
     /// Compétences à lancer depuis `UI_PDSkill`, traitées à l'image suivante.
     pending_cast: Vec<i32>,
 }
@@ -674,6 +679,8 @@ fn compose_panel(ctx: &egui::Context, glue: &mut ProductGlue, category: i32, ite
                 c.busy = true;
                 let cmd = ProductCommand::Compose { skill_id: c.skill_id, recipe: r.result, recipe_item: c.recipe_item };
                 glue.progress = Some((Instant::now(), COMPOSE_PROGRESS, cmd));
+                // `COMPOSE_EVENT_MAKE` : `U_CR_CK.wav`.
+                glue.sounds.push("sound/ui/U_CR_CK.wav");
             }
         }
     }
@@ -794,6 +801,16 @@ impl App {
                 let tool = d.tools.get(&tid).and_then(|t| item_name_for_tid(&assets, *t));
                 for line in result_lines(d, compose, code, &d.name(tid), item.as_deref(), count, exp, tool.as_deref()) {
                     self.ui.push_chat(line);
+                }
+                // `COMPOSE_EVENT_SUCCESS` et `PDSK_EVENT_SUCCESS` : `U_CR_SC.wav` ; `PDSK_EVENT_FAIL` : `U_CR_FL.wav`.
+                match code {
+                    result::SUCCESS => {
+                        self.audio.play_effect("sound/ui/U_CR_SC.wav");
+                    }
+                    result::FAIL if !compose => {
+                        self.audio.play_effect("sound/ui/U_CR_FL.wav");
+                    }
+                    _ => {}
                 }
                 // Fabrication : objet recette oublié, recette gardée si elle reste réalisable.
                 if compose {

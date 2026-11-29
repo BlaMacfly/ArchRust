@@ -53,6 +53,8 @@ struct Loot {
 pub struct CombatGlue {
     /// Cible de l'attaque demandée au serveur.
     attacking: Option<i32>,
+    /// Personnages qui ont frappé le joueur, et quand (priorité « m'attaque » de la touche Tab, `targeting.rs`).
+    pub attacked_by: HashMap<i32, Instant>,
     pub player_dead: bool,
     /// Résurrection demandée (pas de nouvel envoi avant `RETRY`).
     resurrect_sent: Option<Instant>,
@@ -388,6 +390,10 @@ impl App {
         };
         let me = self.combat_me();
         let (by_me, on_me) = (cid == me, target_cid == me);
+        if on_me && !by_me {
+            self.combat.attacked_by.retain(|_, t| t.elapsed() < Duration::from_secs(60));
+            self.combat.attacked_by.insert(cid, Instant::now());
+        }
         let hp = factors.as_ref().and_then(|f| f.hp).or(target_hp);
         let previous = if on_me {
             self.player.as_ref().and_then(|p| p.hp).or(self.hud.stats.hp)

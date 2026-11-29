@@ -249,7 +249,7 @@ mod tests {
     fn reponses_du_serveur() {
         let s = main::PRIVATE_TRADE;
         let p = |pairs: &[(usize, Value)]| roundtrip(s, &sparse(s, pairs));
-        // Op 3 telle qu'ArchCore l'envoie : demandeur au champ 1, cible au champ 2.
+        // Op 3 telle qu'ArchCore l'envoie : destinataire au champ 1, demandeur au champ 2 (lu comme Archonia).
         assert_eq!(translate(7, &p(&[(0, Value::I8(3)), (1, Value::I32(10)), (2, Value::I32(20))])), Some(TradeEvent::RequestConfirm { cid: 10, other: 20 }));
         assert_eq!(translate(7, &p(&[(0, Value::I8(6)), (1, Value::I32(20)), (2, Value::I32(10))])), Some(TradeEvent::Started { cid: 20, other: 10 }));
         assert_eq!(translate(7, &p(&[(0, Value::I8(5)), (1, Value::I32(20))])), Some(TradeEvent::Cancelled { cid: 20 }));
