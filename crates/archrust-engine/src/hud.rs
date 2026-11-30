@@ -182,7 +182,7 @@ pub use party_ui::{draw_party, party_face, PartyFrame, PartyFrames, PartyUi, Par
 pub use dialogs_ui::{info_box, confirm_box, draw_bank_money, draw_buy_count, draw_dialog, draw_drop_money, draw_split, ui_message, DialogOut};
 pub use guild_ui::{draw_battle_texts, draw_guild_warehouse, draw_guild_window, draw_gware_money, draw_message_box, GridCell, GuildEdit, GuildRow, GuildUi, GuildView, GwareItem, GwareView, ListSpec, PageColors};
 pub use portal_ui::{draw_buy_bank, draw_loading, draw_reconnect_hold, draw_remission, draw_teleport, BuyBankView, PortalUi, RemissionUi, RemissionView, TeleportRow, TeleportView};
-pub use skills_ui::{draw_quickbar, draw_skill_book, draw_trainer, BookEntry, BookView, Shortcut, SkillUi, SlotView, TrainerEntry, TrainerView, EXTRA_BELTS, QUICK_SLOTS};
+pub use skills_ui::{draw_quickbar, draw_skill_book, draw_trainer, BookEntry, BookView, Shortcut, SkillUi, SlotView, SocialDrag, TrainerEntry, TrainerView, EXTRA_BELTS, QUICK_SLOTS};
 pub use npc_ui::{draw_bank, draw_npc_dialog, draw_quest_tracker, draw_quests, draw_shop, BankView, DialogView, NpcUi, QuestEntry, QuestState, QuestView, ShopEntry, ShopView, TrackedQuest};
 
 /// Fenêtres de guilde d'Archonia (voir `hud_guild.rs`).
@@ -502,6 +502,8 @@ pub struct HudState {
     /// Infobulle de chaque objet du joueur (IID → lignes colorées), préparée par le moteur avant la
     /// passe egui (voir `app_convert.rs`) ; sans entrée, le nom seul.
     pub item_tips: HashMap<i32, Vec<(String, Color32)>>,
+    /// Icône et infobulle de chaque action sociale (`SocialAction.txt`, rang = type), pour les raccourcis de la barre.
+    pub social_cells: Vec<(String, String)>,
     /// Pourcentage de durabilité des objets du joueur qui en ont une (IID → 0 à 100, voir
     /// `app_repair.rs`) : marque des cases à 0 % (porté) ou à 20 % et moins (sac).
     pub durability: HashMap<i32, i32>,

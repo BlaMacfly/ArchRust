@@ -13,8 +13,10 @@
 //!   pour les personnages en vue, joue l'animation et le son de `INI\SOCIAL_PC.txt` (FUN_1408302a0 : colonnes par
 //!   paires ANIMATION / SOUND, TID du personnage sur la première ligne ; lignes 2 à 19 = types 0 à 17, 21 à 40 =
 //!   types 18 et suivants, écran de sélection), clips `character\animation\*.rws` et sons `sound\effect\*.wav`.
-//! * Écarts : glisser une action vers la barre de raccourcis (objet de grille 0x40) n'est pas repris ; les contrôles
-//!   d'envoi d'Archonia (+0xbfc, +0x600, +0x6ae du personnage, sens inconnu) se réduisent à « personnage en jeu ».
+//! * Une action glissée sur la barre de raccourcis y devient un raccourci (objet de grille 0x40) qui la joue au clic
+//!   (`FUN_140618a40`) ; il n'est ni envoyé au serveur ni enregistré (`FUN_1406501c0`), comme dans Archonia.
+//! * Écarts : les contrôles d'envoi d'Archonia (+0xbfc, +0x600, +0x6ae du personnage, sens inconnu) se réduisent à
+//!   « personnage en jeu ».
 
 use super::App;
 use crate::assets::Assets;
@@ -106,7 +108,7 @@ impl SocialGlue {
     }
 }
 
-fn send(net: Option<&NetLink>, kind: u8) {
+pub(super) fn send(net: Option<&NetLink>, kind: u8) {
     if let Some(net) = net.filter(|_| kind < PLAYER_TYPES) {
         net.send(Command::Social(SocialCommand::Play(kind)));
     }
@@ -114,6 +116,10 @@ fn send(net: Option<&NetLink>, kind: u8) {
 
 /// Fenêtre `UI_SocialAction` et ses demandes.
 pub fn panel(ctx: &egui::Context, glue: &mut SocialGlue, hud: &mut HudState, assets: &Assets, net: Option<&NetLink>) {
+    // Icônes et infobulles des raccourcis sociaux de la barre, même fenêtre fermée.
+    if hud.social_cells.is_empty() {
+        hud.social_cells = glue.data(assets).cells.clone();
+    }
     if !glue.open {
         return;
     }

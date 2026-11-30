@@ -3071,7 +3071,12 @@ impl App {
                 self.buddy.trade_menu = trade_frame.menu;
                 buddy_glue::panel(ctx, &mut self.buddy, player_target, &mut self.hud, &self.assets, self.net.as_ref(), &mut self.ui);
                 trade_glue::panel(ctx, &mut self.trade, &trade_frame, self.buddy.trade_chosen.take(), &self.items, (&self.auction.item_flags, &self.petbag.cash), &mut self.hud, &self.assets, self.net.as_ref(), &mut self.ui);
-                mail_glue::panel(ctx, &mut self.mail, &self.items, &player_name, &mut self.hud, &self.assets, self.net.as_ref(), &mut self.ui);
+                let (consumables, assets) = (&mut self.consumables, &self.assets);
+                let mut kind = |tid: i32| {
+                    let row = consumables.item_row(assets, tid);
+                    (row.bound_type == 1, row.cash)
+                };
+                mail_glue::panel(ctx, &mut self.mail, &self.items, &player_name, &mut self.hud, &self.assets, self.net.as_ref(), &mut self.ui, &mut kind);
                 // Maison des ventes (« Sell » de l'inventaire compris) et commutateur d'équipement.
                 let player_pos = self.player.as_ref().map(|p| p.position);
                 auction_glue::panel(ctx, &mut self.auction, &mut item_requests, &self.items, &player_name, player_pos, &mut self.hud, &self.assets, self.net.as_ref(), &mut self.ui);

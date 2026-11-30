@@ -590,7 +590,8 @@ fn save_slots(dir: &Path, name: &str, slots: &[Option<Shortcut>], belts: usize) 
         match s {
             Some(Shortcut::Skill(t)) => text.push_str(&format!("{i} competence {t}\n")),
             Some(Shortcut::Item(t)) => text.push_str(&format!("{i} objet {t}\n")),
-            None => {}
+            // Comme Archonia : une action sociale de la barre n'est gardée nulle part.
+            Some(Shortcut::Social(_)) | None => {}
         }
     }
     let _ = std::fs::create_dir_all(dir);
@@ -1005,6 +1006,7 @@ impl App {
                     _ => {}
                 }
             }
+            Some(Shortcut::Social(kind)) => super::social_glue::send(self.net.as_ref(), kind),
             None => {}
         }
     }
@@ -1037,6 +1039,8 @@ impl App {
                 let iid = mine.clone().filter(|i| i.status == Some(2)).map(|i| i.id).min().or_else(|| mine.map(|i| i.id).min())?;
                 Some(BeltBase { kind: base_type::ITEM, id: iid })
             }
+            // FUN_1406501c0 n'envoie rien pour une action sociale.
+            Shortcut::Social(_) => None,
         }
     }
 
@@ -1584,6 +1588,7 @@ impl App {
                     let (cooldown, left_s) = self.morph_item_cooldown(*t).or_else(|| self.consumables_item_cooldown(*t)).unwrap_or((0.0, 0));
                     (Some(n), cooldown, left_s)
                 }
+                Shortcut::Social(_) => (None, 0.0, 0),
             };
             // Infobulle : compétence au niveau connu ; objet : celle du premier exemplaire du sac.
             let tip = match sc {
@@ -1599,6 +1604,7 @@ impl App {
                     .and_then(|it| self.hud.item_tips.get(&it.id).cloned())
                     .or_else(|| crate::scene::item_name_for_tid(&assets, *t).map(|n| vec![(n, Color32::WHITE)]))
                     .unwrap_or_default(),
+                Shortcut::Social(k) => self.hud.social_cells.get(usize::from(*k)).filter(|(_, t)| !t.is_empty()).map(|(_, t)| vec![(t.clone(), Color32::WHITE)]).unwrap_or_default(),
             };
             v.slots[i] = SlotView { shortcut: Some(*sc), count, cooldown, left_s, tip };
         }
@@ -1848,6 +1854,11 @@ mod tests {
         // Barre en plus 2, case 3 (Ctrl+5).
         slots[12 + 10 + 2] = Some(Shortcut::Skill(7));
         save_slots(&dir, "Gm Test", &slots, 2);
+        assert_eq!(load_slots(&dir, "Gm Test"), (slots.clone(), 2));
+        // Une action sociale n'est pas gardée (comme Archonia) : la case revient vide.
+        let mut with_social = slots.clone();
+        with_social[5] = Some(Shortcut::Social(3));
+        save_slots(&dir, "Gm Test", &with_social, 2);
         assert_eq!(load_slots(&dir, "Gm Test"), (slots, 2));
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -59,9 +59,13 @@ pub fn draw_social_action(ctx: &egui::Context, hud: &mut HudState, assets: &Asse
                         if !icon.is_empty() {
                             control_image(ctx, hud, assets, painter, cell, [cw, ch], icon, 1.0);
                         }
-                        let resp = ui.interact(cell, egui::Id::new(("social-cell", i)), egui::Sense::click());
+                        let resp = ui.interact(cell, egui::Id::new(("social-cell", i)), egui::Sense::click_and_drag());
                         if resp.double_clicked() || resp.secondary_clicked() {
                             out.push(SocialUi::Play(i as u8));
+                        }
+                        // Glissée vers la barre de raccourcis (objet de grille 0x40, voir `Shortcut::Social`).
+                        if resp.dragged() {
+                            resp.dnd_set_drag_payload(super::SocialDrag { kind: i as u8 });
                         }
                         if resp.hovered() {
                             painter.rect_stroke(cell, 2.0, egui::Stroke::new(1.0_f32, Color32::from_rgb(120, 200, 255)), egui::StrokeKind::Inside);

@@ -46,12 +46,18 @@ pub const BODY_MAX: usize = 999;
 pub const REPLY_PREFIX: &str = "[RE]";
 pub const REPLY_SUBJECT: usize = 46;
 
-/// Contrôle local d'un objet à joindre (`FUN_1402ece60`) : 0 accepté, 5 objet interdit (papiers à lettre,
-/// TID 4609 à 4623), 8 hors de l'inventaire. Les objets liés (code 7) et payants (code 10) sont jugés par le
-/// serveur : ArchRust ne connaît pas l'état d'objet qu'Archonia lit à +0x218.
-pub fn attachment_check(tid: i32, status: Option<i8>) -> i32 {
-    if !matches!(status, Some(2 | 13 | 15)) {
+/// Contrôle local d'un objet à joindre (`FUN_1402ece60`, appelé au dépôt par `FUN_14063a230`, refus sans message),
+/// dans l'ordre d'Archonia : 10 objet de la boutique (`Cash` du modèle, `+0x254`), 8 hors de l'inventaire, 7 objet
+/// lié, 5 objet interdit (papiers à lettre, TID 4609 à 4623), 0 accepté.
+/// Archonia juge « lié » sur les drapeaux de l'objet (`+0x218` : 0x1, 0x2, 0x4 ou 0x40000000) ; ArchCore ne les
+/// envoie pas et tient pour liés les objets `BoundType` 1 (liés dès l'obtention) : `bound` reprend cette règle.
+pub fn attachment_check(tid: i32, status: Option<i8>, bound: bool, cash: bool) -> i32 {
+    if cash {
+        10
+    } else if !matches!(status, Some(2 | 13 | 15)) {
         8
+    } else if bound {
+        7
     } else if tid == PAPER_TID || tid == FINE_PAPER_TID || (0x1201..=0x120f).contains(&tid) {
         5
     } else {
@@ -284,10 +290,14 @@ mod tests {
 
     #[test]
     fn controles_locaux() {
-        assert_eq!(attachment_check(4963, Some(2)), 0);
-        assert_eq!(attachment_check(PAPER_TID, Some(2)), 5);
-        assert_eq!(attachment_check(4615, Some(2)), 5);
-        assert_eq!(attachment_check(4963, Some(1)), 8);
+        assert_eq!(attachment_check(4963, Some(2), false, false), 0);
+        assert_eq!(attachment_check(PAPER_TID, Some(2), false, false), 5);
+        assert_eq!(attachment_check(4615, Some(2), false, false), 5);
+        assert_eq!(attachment_check(4963, Some(1), false, false), 8);
+        // Ordre d'Archonia : boutique avant tout, lié avant interdit, place avant lié.
+        assert_eq!(attachment_check(4963, Some(1), true, true), 10);
+        assert_eq!(attachment_check(PAPER_TID, Some(2), true, false), 7);
+        assert_eq!(attachment_check(4963, Some(1), true, false), 8);
         assert_eq!(reply_subject("Bonjour"), "[RE]Bonjour");
         assert_eq!(reply_subject(&"x".repeat(60)).len(), 4 + 46);
     }

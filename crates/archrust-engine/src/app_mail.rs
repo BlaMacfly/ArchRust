@@ -19,8 +19,9 @@
 //!   sinon `MAIL_WRITE_FAIL` ; « Cancel » : confirmation `MAIL_CLOSE_CONFIRM` ;
 //! * réponse (`FUN_140639de0`) : destinataire = expéditeur, objet = `[RE]` + objet tronqué à 46 octets.
 //!
-//! Écarts : les objets liés et payants (codes 7 et 10 d'Archonia, état d'objet inconnu d'ArchRust) ne sont
-//! refusés que par le serveur ; ni sons ni infobulle de la pièce jointe.
+//! Pièce jointe refusée au dépôt, sans message (`FUN_14063a230`), pour les codes de `attachment_check` : objet de la
+//! boutique (10), hors de l'inventaire (8), lié (7, `BoundType` 1 comme ArchCore), interdit (5).
+//! Écarts : ni sons ni infobulle de la pièce jointe.
 
 use super::App;
 use crate::assets::Assets;
@@ -157,7 +158,23 @@ fn send_checks(d: &Draft, me: &str, papers: i32) -> Option<String> {
 
 /// Fenêtres du courrier et confirmations.
 #[allow(clippy::too_many_arguments)]
-pub fn panel(ctx: &egui::Context, glue: &mut MailGlue, items: &HashMap<i32, ItemRecord>, me: &str, hud: &mut HudState, assets: &Assets, net: Option<&NetLink>, ui: &mut UiState) {
+/// `kind(tid)` : (objet lié dès l'obtention, objet de la boutique), lus dans itemdatatable.txt.
+#[allow(clippy::too_many_arguments)]
+pub fn panel(
+    ctx: &egui::Context,
+    glue: &mut MailGlue,
+    items: &HashMap<i32, ItemRecord>,
+    me: &str,
+    hud: &mut HudState,
+    assets: &Assets,
+    net: Option<&NetLink>,
+    ui: &mut UiState,
+    kind: &mut dyn FnMut(i32) -> (bool, bool),
+) {
+    let mut check = |tid: i32, status: Option<i8>| {
+        let (bound, cash) = kind(tid);
+        attachment_check(tid, status, bound, cash)
+    };
     let papers = letter_papers(items);
     let mut out = Vec::new();
     if glue.show_box {
@@ -204,7 +221,7 @@ pub fn panel(ctx: &egui::Context, glue: &mut MailGlue, items: &HashMap<i32, Item
             MailUi::Send => {
                 let Some(d) = glue.write.as_ref() else { continue };
                 let Some(to) = send_checks(d, me, papers) else { continue };
-                let item = glue.attached.filter(|iid| items.get(iid).is_some_and(|i| attachment_check(i.template_id.unwrap_or(0), i.status) == 0)).unwrap_or(0);
+                let item = glue.attached.filter(|iid| items.get(iid).is_some_and(|i| check(i.template_id.unwrap_or(0), i.status) == 0)).unwrap_or(0);
                 if let Some(net) = net {
                     net.send(Command::Mail(MailCommand::Write { from: me.to_string(), to, subject: d.subject.clone(), body: d.body.clone(), item }));
                 }
@@ -212,7 +229,7 @@ pub fn panel(ctx: &egui::Context, glue: &mut MailGlue, items: &HashMap<i32, Item
                 glue.write = None;
             }
             MailUi::Attach(drag) => {
-                let ok = !drag.worn && !drag.bank && items.get(&drag.iid).is_some_and(|i| attachment_check(i.template_id.unwrap_or(drag.tid), i.status) == 0);
+                let ok = !drag.worn && !drag.bank && items.get(&drag.iid).is_some_and(|i| check(i.template_id.unwrap_or(drag.tid), i.status) == 0);
                 if ok {
                     glue.attached = Some(drag.iid);
                 }

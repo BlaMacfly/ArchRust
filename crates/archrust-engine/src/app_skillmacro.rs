@@ -1323,7 +1323,7 @@ impl App {
                         self.skillmacro_add_item(pos, iid, tid);
                     }
                 }
-                None => {}
+                Some(crate::hud::Shortcut::Social(_)) | None => {}
             },
             MacroUi::DropItem { pos, iid, tid } => self.skillmacro_add_item(pos, iid, tid),
             MacroUi::Move { from, to } => {

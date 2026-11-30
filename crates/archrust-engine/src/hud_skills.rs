@@ -3,8 +3,8 @@
 //! Passive ; Combo et Heroic ouvrent les arbres de `hud_mastery.rs`) et barre de raccourcis de `UI_CharInfo` (grilles `Quick_Belt_0(L)`/`(R)` et cases
 //! des potions de vie et de mana).
 //!
-//! Glisser une compétence du livre, ou un objet du sac, sur une case de la barre l'y range ; glisser
-//! une case hors de la barre la vide. Les deux curseurs `PointScrollBar` posés sur les jauges de PV et de
+//! Glisser une compétence du livre, un objet du sac ou une action sociale de `UI_SocialAction`, sur une case de la
+//! barre l'y range ; glisser une case hors de la barre la vide. Les deux curseurs `PointScrollBar` posés sur les jauges de PV et de
 //! PM (`CONTROL_9745`, `CONTROL_24256`, piste de 350 sur 370) règlent le seuil de prise automatique des
 //! potions des cases 1 et 2 (`ChangeHPPointScrollBarValue` d'Archonia : position × 100, en %). Les demandes reviennent au moteur en [`SkillUi`] (voir
 //! `app_skills.rs`).
@@ -27,6 +27,16 @@ pub const QUICK_SLOTS: usize = 12 + 10 * EXTRA_BELTS;
 pub enum Shortcut {
     Skill(i32),
     Item(i32),
+    /// Action sociale (type 0-16) : objet de grille 0x40 d'Archonia, joué par `FUN_140618a40` (→ `FUN_1404b8570`,
+    /// op 16) ; jamais envoyé au serveur (`FUN_1406501c0` n'enregistre que les objets et les compétences), donc
+    /// perdu à la reconnexion.
+    Social(u8),
+}
+
+/// Action sociale saisie dans `UI_SocialAction` (type 0-16).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SocialDrag {
+    pub kind: u8,
 }
 
 /// Compétence saisie dans le livre.
@@ -143,6 +153,12 @@ fn shortcut_icon(ctx: &egui::Context, hud: &mut HudState, assets: &Assets, paint
     match s {
         Shortcut::Item(tid) => item_icon(ctx, hud, assets, painter, cell, Some(tid), tint),
         Shortcut::Skill(tid) => skill_icon(ctx, hud, assets, painter, cell, tid, tint),
+        Shortcut::Social(kind) => {
+            let icon = hud.social_cells.get(usize::from(kind)).map(|(i, _)| i.clone()).unwrap_or_default();
+            if let Some((id, _)) = (!icon.is_empty()).then(|| hud.image(ctx, assets, &icon)).flatten() {
+                painter.image(id, cell, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), tint);
+            }
+        }
     }
 }
 
@@ -475,7 +491,8 @@ pub fn draw_quickbar(ctx: &egui::Context, hud: &mut HudState, assets: &Assets, s
     let item_drag = egui::DragAndDrop::payload::<ItemDrag>(ctx).map(|d| *d);
     let skill_drag = egui::DragAndDrop::payload::<SkillDrag>(ctx).map(|d| *d);
     let slot_drag = egui::DragAndDrop::payload::<SlotDrag>(ctx).map(|d| *d);
-    let dragging = item_drag.is_some() || skill_drag.is_some() || slot_drag.is_some();
+    let social_drag = egui::DragAndDrop::payload::<SocialDrag>(ctx).map(|d| *d);
+    let dragging = item_drag.is_some() || skill_drag.is_some() || slot_drag.is_some() || social_drag.is_some();
     for &(slot, cell) in &cells {
         let cell = &cell;
         egui::Area::new(egui::Id::new(("archrust-quickbar", slot))).fixed_pos(cell.min).order(egui::Order::Foreground).show(ctx, |ui| {
@@ -509,8 +526,13 @@ pub fn draw_quickbar(ctx: &egui::Context, hud: &mut HudState, assets: &Assets, s
                 if d.slot != slot {
                     out.push(SkillUi::SlotSwap(d.slot, slot));
                 }
+            } else if let Some(d) = resp.dnd_release_payload::<SocialDrag>() {
+                // Pas sur les cases des potions (0 et 1), qui ne prennent que des objets.
+                if slot >= 2 {
+                    out.push(SkillUi::SlotSet { slot, shortcut: Shortcut::Social(d.kind) });
+                }
             }
-            let target = (item_drag.is_some() || skill_drag.is_some() || slot_drag.is_some()) && resp.contains_pointer();
+            let target = dragging && resp.contains_pointer();
             if target {
                 painter.rect_stroke(*cell, 2.0, egui::Stroke::new(1.5_f32, Color32::from_rgb(255, 210, 110)), egui::StrokeKind::Inside);
             }
@@ -562,6 +584,8 @@ fn draw_shortcut_drag(ctx: &egui::Context, hud: &mut HudState, assets: &Assets, 
         Some(Shortcut::Skill(d.tid))
     } else if let Some(d) = egui::DragAndDrop::payload::<SlotDrag>(ctx) {
         slots.get(d.slot).and_then(|v| v.shortcut)
+    } else if let Some(d) = egui::DragAndDrop::payload::<SocialDrag>(ctx) {
+        Some(Shortcut::Social(d.kind))
     } else {
         None
     };

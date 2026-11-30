@@ -131,6 +131,8 @@ pub struct ItemRow {
     pub use_type: i64,
     /// Colonne `Cash` (valeur − 100 si ≥ 100, `+0x254`) non nulle.
     pub cash: bool,
+    /// Colonne `BoundType` : 1 lié dès l'obtention, 2 lié à l'usage, 0 aucune.
+    pub bound_type: i64,
     /// Colonne `Level` : « min;max » ou « min » (maximum `+0x1f0`, 0 : sans maximum).
     pub min_level: i32,
     pub max_level: i32,
@@ -178,7 +180,7 @@ pub fn parse_items(text: &str) -> HashMap<i32, ItemRow> {
     let col = |name: &str| cols.iter().position(|c| c.eq_ignore_ascii_case(name));
     let (tid, item_type, use_type, level, cash) = (col("TID"), col("ItemType"), col("Type"), col("Level"), col("Cash"));
     let (interval, count, time, skill, skill_level) = (col("Use Interval"), col("Apply Effect Count"), col("Apply Effect Time"), col("Use skill id"), col("Use skill level"));
-    let (kind, sub_type) = (col("Kind"), col("SubType"));
+    let (kind, sub_type, bound_type) = (col("Kind"), col("SubType"), col("BoundType"));
     for line in lines {
         let cells: Vec<&str> = line.split('\t').collect();
         let cell = |c: Option<usize>| c.and_then(|i| cells.get(i)).map(|v| v.trim()).unwrap_or("");
@@ -205,6 +207,7 @@ pub fn parse_items(text: &str) -> HashMap<i32, ItemRow> {
                 skill_level: num(skill_level) as i32,
                 kind: num(kind),
                 sub_type: num(sub_type),
+                bound_type: num(bound_type),
             },
         );
     }
