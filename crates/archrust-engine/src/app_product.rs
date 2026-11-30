@@ -13,8 +13,16 @@
 //!   par la classe du joueur avec cette compétence : code 3 ; distance au sol ≤ 250 : code 4, qui
 //!   n'empêche pas le lancement), puis le lancement part ; au retour de son action (op 7 du lanceur,
 //!   `FUN_140684fc0`) la barre d'`UI_Cooldown` dure 5,4 s, puis AgpmProduct op 2 ;
-//! * fabriquer (`FUN_1406c20f0`) : barre de 3 s (durée de l'animation, 3 s par défaut), puis op 0 avec la
-//!   recette et l'objet recette pris dans l'inventaire (`FUN_1406c1540`) ;
+//! * fabriquer (`FUN_1406c20f0`) : le personnage joue l'animation de lancement de la compétence de production (rang
+//!   de la compétence dans les `UsableSkillTName` de son modèle, ensemble d'animation courant, type −11 par
+//!   `FUN_1404be8a0`), ses actions sont bloquées le temps du clip (`FUN_14017acd0`, type 4) et la barre dure ce temps
+//!   (3 s sans animation), puis op 0 avec la recette et l'objet recette pris dans l'inventaire (`FUN_1406c1540`) ;
+//! * infobulles : compétence (infobulle ordinaire, `FUN_140873ca0`) dans `UI_PDSkill` (`PDSkill_OpenTooltip`) et
+//!   `UI_PDSkillBuy` (`PDSkill_BuyOpenTooltip`) ; recette (`FUN_14063ff80`) dans `UI_PDSkillBuy` et au survol d'une
+//!   ligne d'`UI_Compose` (`COMPOSE_TOOLTIP_OPEN`) : nom de l'objet produit, sa description (`ItemTooltipDesc.txt`),
+//!   `sysstr` 1 puis chaque matériau « nom quantité`sysstr` 11 » (rouge s'il en manque, `FUN_1402a7b70`) ; dans
+//!   `UI_Compose` seulement, l'objet recette sous `sysstr` 0 (« 옵션 », coréen jusque dans `ini_fr`, que les polices
+//!   d'ArchRust n'ont pas : ce titre est omis) ;
 //! * résultat (op 3) : messages de `FUN_14063f330` (récolte) ou `FUN_1406c24b0` (fabrication) selon la
 //!   catégorie de la compétence ; recettes connues reçues par l'op 1 ;
 //! * PNJ (fonction 24, bouton `sysstr` 329 « Crafting », `FUN_1406ca6a0`) : 0x3A op 0 → op 1 ouvre
@@ -28,8 +36,7 @@
 //! Sons (événements de l'ini) : `COMPOSE_EVENT_MAKE` `U_CR_CK.wav` au lancement d'une fabrication,
 //! `COMPOSE_EVENT_SUCCESS` / `PDSK_EVENT_SUCCESS` `U_CR_SC.wav` au succès, `PDSK_EVENT_FAIL` `U_CR_FL.wav` à l'échec d'une
 //! récolte (déclencheurs déduits des noms des événements).
-//! Écarts : ni animation de la compétence pendant la fabrication, ni infobulles ;
-//! le titre requis d'une recette (colonne `UsingMonster`, vide partout) refuse la fabrication,
+//! Écarts : le titre requis d'une recette (colonne `UsingMonster`, vide partout) refuse la fabrication,
 //! ArchRust ne suivant pas le titre actif.
 
 use super::App;
@@ -71,7 +78,7 @@ const UNAVAILABLE: Color32 = Color32::from_rgb(0xae, 0xa5, 0x9c);
 /// Catégories d'`AgpmProduct` (`PTR_140e0c4b0`).
 const CATEGORY_NAMES: [&str; 3] = ["Hunt", "Cook", "Alchemy"];
 /// Textes de `sysstr.txt` utilisés.
-const SYSSTR: [u32; 33] = [2, 3, 4, 10, 11, 12, 27, 28, 29, 31, 33, 36, 37, 38, 39, 40, 41, 44, 45, 46, 47, 48, 49, 50, 51, 262, 351, 426, 427, 429, 430, 517, 518];
+const SYSSTR: [u32; 35] = [0, 1, 2, 3, 4, 10, 11, 12, 27, 28, 29, 31, 33, 36, 37, 38, 39, 40, 41, 44, 45, 46, 47, 48, 49, 50, 51, 262, 351, 426, 427, 429, 430, 517, 518];
 const SYSSTR_USING: u32 = 522;
 
 /// Une recette de `productcompose.txt` (`AgpaComposeTemplate`).
@@ -108,6 +115,8 @@ struct ProductData {
     /// Niveau du personnage et prix pour apprendre une compétence (niveau 1 de `SKILL_CONST.txt`).
     learn: HashMap<i32, (i32, i64)>,
     sysstr: HashMap<u32, String>,
+    /// `ItemTooltipDesc.txt` : description de chaque objet (infobulle des recettes).
+    descs: HashMap<i32, String>,
     buy_confirm: String,
     title_missing: String,
 }
@@ -267,6 +276,7 @@ fn parse_learn(text: &str, by_name: &HashMap<String, Vec<i32>>) -> HashMap<i32, 
 fn load_data(assets: &Assets) -> ProductData {
     let text = |f: &str| super::npc_glue::client_text_in(assets, "ini", f);
     let mut d = ProductData::default();
+    d.descs = super::convert_glue::parse_tooltip_descs(&super::npc_glue::client_text(assets, "ItemTooltipDesc.txt"));
     let mut by_name: HashMap<String, Vec<i32>> = HashMap::new();
     if let Ok(t) = assets.table("ini", "SKILLTEMPLATE.ini") {
         let name_col = t.section("").and_then(|h| h.entries.iter().find(|(_, v)| v.eq_ignore_ascii_case("Name")).map(|(k, _)| k.clone()));
@@ -354,6 +364,35 @@ fn check_compose(r: &Recipe, known: &[i32], stock: &HashMap<i32, i64>, skill_lev
     0
 }
 
+/// Infobulle d'une recette (`FUN_14063ff80`) : objet produit, description, matériaux (rouges s'il en manque) et,
+/// avec `with_recipe_item` (`UI_Compose`), l'objet recette.
+fn recipe_tip(d: &ProductData, assets: &Assets, r: &Recipe, stock: &HashMap<i32, i64>, with_recipe_item: bool) -> Vec<(String, Color32)> {
+    const MISSING: Color32 = Color32::from_rgb(255, 0, 0);
+    let name = |tid: i32| item_name_for_tid(assets, tid).unwrap_or_else(|| tid.to_string());
+    let color = |tid: i32, n: i32| if stock.get(&tid).copied().unwrap_or(0) >= i64::from(n.max(1)) { Color32::WHITE } else { MISSING };
+    let blank = || (String::new(), Color32::WHITE);
+    let mut lines = vec![(item_name_for_tid(assets, r.result).unwrap_or_else(|| r.name.clone()), Color32::WHITE)];
+    if let Some(desc) = d.descs.get(&r.result) {
+        lines.push(blank());
+        lines.extend(desc.split("\\n").filter(|l| !l.is_empty()).map(|l| (l.to_string(), Color32::WHITE)));
+    }
+    lines.push(blank());
+    lines.push((d.sys(1), Color32::WHITE));
+    for (tid, n) in &r.materials {
+        lines.push((format!("{} {n}{}", name(*tid), d.sys(11)), color(*tid, *n)));
+    }
+    if with_recipe_item && r.recipe_tid != 0 {
+        lines.push(blank());
+        // Titre `sysstr` 0 omis s'il n'est pas en alphabet latin (voir l'en-tête).
+        let title = d.sys(0);
+        if !title.is_empty() && title.chars().all(|c| (c as u32) < 0x250) {
+            lines.push((title, Color32::WHITE));
+        }
+        lines.push((name(r.recipe_tid), color(r.recipe_tid, 1)));
+    }
+    lines
+}
+
 /// Quantités par TID des objets du sac.
 fn bag_stock(items: &HashMap<i32, ItemRecord>) -> HashMap<i32, i64> {
     let mut have = HashMap::new();
@@ -409,6 +448,10 @@ pub struct ProductGlue {
     progress: Option<(Instant, Duration, ProductCommand)>,
     /// Sons d'interface à jouer par le moteur (`COMPOSE_EVENT_MAKE` → `U_CR_CK.wav`).
     pub sounds: Vec<&'static str>,
+    /// Fabrication lancée (identifiant de la compétence) : animation jouée par le moteur (`product_compose_animation`).
+    pub compose_started: Option<i32>,
+    /// Infobulle de chaque compétence de production (TID), préparée par le moteur (`product_prepare_tips`).
+    pub skill_tips: HashMap<i32, Vec<(String, Color32)>>,
     /// Compétences à lancer depuis `UI_PDSkill`, traitées à l'image suivante.
     pending_cast: Vec<i32>,
 }
@@ -445,9 +488,11 @@ impl ProductGlue {
     }
 
     /// Éléments d'`UI_PDSkillBuy` : compétences de la catégorie, puis toutes ses recettes.
-    fn buy_entries(&mut self, assets: &Assets, category: i32, level: i32, money: i64) -> Vec<PdBuyEntry> {
+    fn buy_entries(&mut self, assets: &Assets, category: i32, level: i32, money: i64, items: &HashMap<i32, ItemRecord>) -> Vec<PdBuyEntry> {
         let owned: Vec<(i32, i32)> = self.skills.values().map(|s| (s.0, s.1)).collect();
         let known = self.known.clone();
+        let tips = self.skill_tips.clone();
+        let stock = bag_stock(items);
         let d = self.data(assets);
         let level_of = |tid: i32| owned.iter().filter(|(t, _)| *t == tid).map(|(_, l)| *l).max();
         let category_skills: Vec<i32> = d.categories.iter().filter(|(c, _)| *c == category).map(|(_, s)| *s).collect();
@@ -467,7 +512,8 @@ impl ProductGlue {
                 learn_result::SUCCESS
             };
             let price = if state == learn_result::ALREADY { d.sys(426) } else { format!("{}{need:2} {}{cost:4}{}", d.sys(262), d.sys(3), d.sys(10)) };
-            out.push(PdBuyEntry { skill_tid: Some(*tid), item_tid: None, name: format!("{} ({})", d.name(*tid), d.sys(2)), price, state });
+            let tip = tips.get(tid).cloned().unwrap_or_default();
+            out.push(PdBuyEntry { skill_tid: Some(*tid), item_tid: None, name: format!("{} ({})", d.name(*tid), d.sys(2)), price, state, tip });
         }
         // Recettes (`FUN_1402d0be0` : connue, compétence absente, niveau de compétence, gelds).
         for r in d.recipes.iter().filter(|r| r.category == category) {
@@ -484,7 +530,8 @@ impl ProductGlue {
                 learn_result::SUCCESS
             };
             let price = if state == learn_result::ALREADY { d.sys(426) } else { format!("{}{:2} {}{:4}{}", d.sys(4), r.level, d.sys(3), super::tax_glue::taxed(r.price), d.sys(10)) };
-            out.push(PdBuyEntry { skill_tid: None, item_tid: Some(r.result), name: r.name.clone(), price, state });
+            let tip = recipe_tip(d, assets, r, &stock, false);
+            out.push(PdBuyEntry { skill_tid: None, item_tid: Some(r.result), name: r.name.clone(), price, state, tip });
         }
         out.truncate(BUY_ENTRIES);
         out
@@ -507,7 +554,7 @@ pub fn panel(ctx: &egui::Context, glue: &mut ProductGlue, items: &HashMap<i32, I
     }
 
     if let Some((npc, category, mut first, selected)) = glue.buy.as_ref().map(|b| (b.npc, b.category, b.first, b.selected)) {
-        let entries = glue.buy_entries(assets, category, level, money);
+        let entries = glue.buy_entries(assets, category, level, money, items);
         let title = glue.data(assets).category_name(category);
         let mut out = Vec::new();
         crate::hud::draw_pdskill_buy(ctx, hud, assets, PdBuyView { title: &title, entries: &entries, selected, first: &mut first, money }, &mut out);
@@ -552,6 +599,7 @@ pub fn panel(ctx: &egui::Context, glue: &mut ProductGlue, items: &HashMap<i32, I
     if glue.show_skills {
         let mut list: Vec<(i32, i32, i32)> = glue.skills.values().copied().collect();
         list.sort_by_key(|s| s.0);
+        let tips = glue.skill_tips.clone();
         let d = glue.data(assets);
         let entries: Vec<PdSkillEntry> = list
             .into_iter()
@@ -561,7 +609,7 @@ pub fn panel(ctx: &egui::Context, glue: &mut ProductGlue, items: &HashMap<i32, I
                 let pct = if max > 0 { (degree as f32 * 100.0 / max as f32).min(100.0) } else { 0.0 };
                 // `FUN_14063e180` : « %3d%s %s:%4.1f%% » (niveau, `sysstr` 12, `sysstr` 4, pourcentage).
                 let level_exp = format!("{level:3}{} {}:{pct:4.1}%", d.sys(12), d.sys(4));
-                PdSkillEntry { tid, name: d.name(tid), level_exp, fraction: pct / 100.0 }
+                PdSkillEntry { tid, name: d.name(tid), level_exp, fraction: pct / 100.0, tip: tips.get(&tid).cloned().unwrap_or_default() }
             })
             .collect();
         let mut out = Vec::new();
@@ -596,6 +644,11 @@ fn compose_panel(ctx: &egui::Context, glue: &mut ProductGlue, category: i32, ite
     let recipes = glue.compose_list(assets, category);
     let checks: Vec<i32> = recipes.iter().map(|r| glue.check(assets, r.result, items)).collect();
     let rows: Vec<(String, Color32)> = recipes.iter().zip(&checks).map(|(r, c)| (item_name_for_tid(assets, r.result).unwrap_or_else(|| r.name.clone()), if *c == 0 { Color32::WHITE } else { UNAVAILABLE })).collect();
+    let stock = bag_stock(items);
+    let tips: Vec<Vec<(String, Color32)>> = {
+        let d = glue.data(assets);
+        recipes.iter().map(|r| recipe_tip(d, assets, r, &stock, true)).collect()
+    };
     let Some(c) = glue.compose.as_ref() else { return };
     let (selected, first_row, busy, skill_id) = (c.selected, c.first_row, c.busy, c.skill_id);
     let can_compose = selected.is_some_and(|id| skill_id != 0 && glue.check(assets, id, items) == 0) && !busy;
@@ -637,7 +690,7 @@ fn compose_panel(ctx: &egui::Context, glue: &mut ProductGlue, category: i32, ite
     let (ok, cancel, title_missing) = (d.sys(36), d.sys(37), d.title_missing.clone());
     let selected_row = selected.and_then(|id| recipes.iter().position(|r| r.result == id));
     let mut out = Vec::new();
-    let view = ComposeView { title: &title, prompt: &prompt, rows: &rows, selected: selected_row, first_row, detail: &detail, grid: &grid, ok: &ok, cancel: &cancel, can_compose };
+    let view = ComposeView { title: &title, prompt: &prompt, rows: &rows, tips: &tips, selected: selected_row, first_row, detail: &detail, grid: &grid, ok: &ok, cancel: &cancel, can_compose };
     crate::hud::draw_compose(ctx, hud, assets, view, &mut out);
     if let Some(c) = glue.compose.as_mut() {
         c.recipe_item = recipe_item;
@@ -679,6 +732,7 @@ fn compose_panel(ctx: &egui::Context, glue: &mut ProductGlue, category: i32, ite
                 c.busy = true;
                 let cmd = ProductCommand::Compose { skill_id: c.skill_id, recipe: r.result, recipe_item: c.recipe_item };
                 glue.progress = Some((Instant::now(), COMPOSE_PROGRESS, cmd));
+                glue.compose_started = Some(c.skill_id);
                 // `COMPOSE_EVENT_MAKE` : `U_CR_CK.wav`.
                 glue.sounds.push("sound/ui/U_CR_CK.wav");
             }
@@ -862,10 +916,17 @@ impl App {
         }
     }
 
-    /// À chaque image : compétences lancées depuis `UI_PDSkill`, fenêtre du PNJ fermée en s'éloignant.
+    /// À chaque image : compétences lancées depuis `UI_PDSkill`, animation d'une fabrication lancée, infobulles des
+    /// compétences de production, fenêtre du PNJ fermée en s'éloignant.
     pub(super) fn product_frame(&mut self) {
         for tid in std::mem::take(&mut self.product.pending_cast) {
             self.skills_cast(tid);
+        }
+        if let Some(skill_id) = self.product.compose_started.take() {
+            self.product_compose_animation(skill_id);
+        }
+        if self.product.show_skills || self.product.buy.is_some() {
+            self.product_prepare_tips();
         }
         let Some(me) = self.player.as_ref().map(|p| p.position) else { return };
         if let Some(npc) = self.product.buy.as_ref().map(|b| b.npc) {
@@ -874,6 +935,40 @@ impl App {
                 self.product.buy = None;
                 self.product.confirm = None;
             }
+        }
+    }
+
+    /// Animation de la fabrication (`FUN_1406c20f0`) : clip de lancement de la compétence de production (rang dans les
+    /// `UsableSkillTName` du modèle, ensemble courant) ; actions bloquées et barre réglée sur sa durée, 3 s sans clip.
+    fn product_compose_animation(&mut self, skill_id: i32) {
+        let assets = self.assets.clone();
+        let Some(skill_tid) = self.product.skills.get(&skill_id).map(|s| s.0) else { return };
+        let me = self.player.as_ref().map_or(0, |p| p.cid);
+        let equip = self.anim_equip_of(me).max(0) as u32;
+        let Some(tid) = self.player.as_ref().map(|p| p.tid) else { return };
+        let Some(rank) = super::effects_glue::skill_rank(&assets, tid, skill_tid) else { return };
+        let Some(file) = crate::animation::skill_file(&assets, tid, rank, equip) else { return };
+        let played = self.player_animator.as_mut().and_then(|(_, a)| a.as_mut()).and_then(|a| a.play_skill(&assets, &file, 0.0));
+        log::info!("production : animation de la fabrication {file} (compétence {skill_tid}, rang {rank}, ensemble {equip}) : {played:?} s");
+        if let Some(seconds) = played.filter(|s| *s > 0.0) {
+            self.skills_lock_until(Instant::now() + Duration::from_secs_f32(seconds));
+            if let Some(p) = self.product.progress.as_mut() {
+                p.1 = Duration::from_secs_f32(seconds);
+            }
+        }
+    }
+
+    /// Infobulles des compétences de production (celles des catégories et celles du joueur), au niveau possédé.
+    fn product_prepare_tips(&mut self) {
+        let assets = self.assets.clone();
+        let mut tids: Vec<i32> = self.product.data(&assets).categories.iter().map(|(_, s)| *s).collect();
+        tids.extend(self.product.skills.values().map(|s| s.0));
+        tids.sort_unstable();
+        tids.dedup();
+        for tid in tids {
+            let level = self.product.skills.values().filter(|s| s.0 == tid).map(|s| s.1).max().unwrap_or(0);
+            let tip = self.skills.tooltip(&assets, tid, level);
+            self.product.skill_tips.insert(tid, tip);
         }
     }
 
@@ -896,6 +991,26 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Infobulle de recette (`FUN_14063ff80`) : nom, description, matériaux (rouge s'il en manque), objet recette.
+    #[test]
+    fn infobulle_de_recette() {
+        let assets = Assets::new(None, &[]);
+        let mut d = ProductData::default();
+        d.sysstr.insert(1, "Materiau".into());
+        d.sysstr.insert(11, "Objet(s)".into());
+        d.sysstr.insert(0, "옵션".into());
+        d.descs.insert(500, "Ligne 1\\nLigne 2".into());
+        let r = Recipe { result: 500, name: "Ragoût".into(), recipe_tid: 900, materials: vec![(10, 2), (11, 1)], ..Recipe::default() };
+        let stock: HashMap<i32, i64> = [(10, 2), (900, 1)].into_iter().collect();
+        let lines = recipe_tip(&d, &assets, &r, &stock, true);
+        let text: Vec<&str> = lines.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(text, ["Ragoût", "", "Ligne 1", "Ligne 2", "", "Materiau", "10 2Objet(s)", "11 1Objet(s)", "", "900"]);
+        assert_eq!(lines[6].1, Color32::WHITE);
+        assert_eq!(lines[7].1, Color32::from_rgb(255, 0, 0));
+        // `UI_PDSkillBuy` : pas d'objet recette.
+        assert_eq!(recipe_tip(&d, &assets, &r, &stock, false).len(), 8);
+    }
 
     fn names() -> HashMap<String, Vec<i32>> {
         [("Collection Skill", 663), ("Cooking", 203), ("Alchemy", 285)].into_iter().map(|(n, t)| (n.to_string(), vec![t])).collect()

@@ -453,7 +453,7 @@ impl SkillsGlue {
     ///
     /// Gardée par (TID, niveau, bonus) : les vues sont refaites à chaque image pour toute la barre, l'arbre ou la
     /// liste de l'instructeur, et le texte ne dépend de rien d'autre.
-    fn tooltip(&mut self, assets: &Assets, tid: i32, owned: i32) -> Vec<(String, Color32)> {
+    pub(super) fn tooltip(&mut self, assets: &Assets, tid: i32, owned: i32) -> Vec<(String, Color32)> {
         let key = (tid, owned, if owned > 0 { skill_level_bonus(self, tid) } else { 0 });
         if let Some(lines) = self.tips_cache.get(&key) {
             return lines.clone();

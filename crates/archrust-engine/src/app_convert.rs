@@ -62,7 +62,7 @@ pub struct ItemConvert {
 }
 
 /// `ItemTooltipDesc.txt` (`TID`, `Name`, `Description`) : descriptions non vides, tronquées à 640 octets.
-fn parse_tooltip_descs(text: &str) -> HashMap<i32, String> {
+pub(super) fn parse_tooltip_descs(text: &str) -> HashMap<i32, String> {
     let mut out = HashMap::new();
     for line in text.lines().skip(1) {
         let c: Vec<&str> = line.split('\t').collect();

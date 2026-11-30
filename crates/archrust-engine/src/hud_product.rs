@@ -37,6 +37,8 @@ pub struct ComposeView<'a> {
     /// Recettes connues de la catégorie : nom de l'objet produit et couleur (0xFFAEA59C si elle n'est pas
     /// réalisable).
     pub rows: &'a [(String, Color32)],
+    /// Infobulle de chaque recette (`COMPOSE_TOOLTIP_OPEN`, voir `app_product.rs`).
+    pub tips: &'a [Vec<(String, Color32)>],
     pub selected: Option<usize>,
     pub first_row: usize,
     /// Détail de la recette choisie (`COMPOSE_DISP_MAKE_EDIT`).
@@ -68,6 +70,8 @@ pub struct PdBuyEntry {
     pub price: String,
     /// État d'Archonia (`FUN_14063ea50`) : 0 possible, 2 déjà acquis, autre : impossible.
     pub state: i32,
+    /// Infobulle (`PDSkill_BuyOpenTooltip`) : compétence ou recette.
+    pub tip: Vec<(String, Color32)>,
 }
 
 pub struct PdBuyView<'a> {
@@ -88,6 +92,8 @@ pub struct PdSkillEntry {
     pub level_exp: String,
     /// `PDSKLvExpDegree` / `PDSKLvExpDegreeMax`.
     pub fraction: f32,
+    /// Infobulle de la compétence (`PDSkill_OpenTooltip`).
+    pub tip: Vec<(String, Color32)>,
 }
 
 /// Demandes d'`UI_PDSkillBuy` et d'`UI_PDSkill`.
@@ -158,6 +164,11 @@ pub fn draw_compose(ctx: &egui::Context, hud: &mut HudState, assets: &Assets, vi
                         shadow_text(painter, rr.center(), Align2::CENTER_CENTER, name, font, *color);
                         if line.clicked() {
                             out.push(ComposeUi::Select(k));
+                        }
+                        if line.hovered() {
+                            if let Some(tip) = view.tips.get(k).filter(|t| !t.is_empty()) {
+                                super::item_tooltip(ctx, tip, "");
+                            }
                         }
                     }
                 }
@@ -307,6 +318,9 @@ pub fn draw_pdskill_buy(ctx: &egui::Context, hud: &mut HudState, assets: &Assets
             if resp.clicked() {
                 out.push(PdSkillUi::SelectBuy(i));
             }
+            if resp.hovered() && !e.tip.is_empty() {
+                super::item_tooltip(ctx, &e.tip, "");
+            }
         }
         list_scroll(ctx, ui, hud, assets, painter, layout, origin, &w, view.entries.len(), per_page, &mut first, "pdskill-buy-page");
         *view.first = first;
@@ -357,6 +371,9 @@ pub fn draw_pdskill(ctx: &egui::Context, hud: &mut HudState, assets: &Assets, en
                 }
                 if resp.hovered() && !dragging {
                     painter.rect_stroke(gr, 2.0, egui::Stroke::new(1.0_f32, Color32::from_rgb(120, 200, 255)), egui::StrokeKind::Inside);
+                    if !e.tip.is_empty() {
+                        super::item_tooltip(ctx, &e.tip, "");
+                    }
                 }
             }
             if let Some(c) = &name_c {
