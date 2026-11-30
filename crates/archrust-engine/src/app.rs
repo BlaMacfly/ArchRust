@@ -2922,7 +2922,18 @@ impl App {
                     }
                 } else if in_scene {
                     // Écran de sélection d'Archonia (`UI_LG_CHARSELECT`, voir `hud_login.rs`).
-                    let slots: Vec<crate::hud::CharSlotView> = self.ui.characters.iter().map(|c| crate::hud::CharSlotView { name: c.name.clone(), level: c.level }).collect();
+                    let slots: Vec<crate::hud::CharSlotView> = self
+                        .ui
+                        .characters
+                        .iter()
+                        .map(|c| crate::hud::CharSlotView {
+                            name: c.name.clone(),
+                            level: c.level,
+                            exp_ratio: self.hud.level_exp(&self.assets, c.level).map(|n| c.exp as f64 / n as f64),
+                            murderer: c.murderer,
+                            guild: c.guild.clone(),
+                        })
+                        .collect();
                     let mut requests = Vec::new();
                     let status = self.ui.status.clone();
                     crate::hud::draw_char_select(ctx, &mut self.hud, &self.assets, &slots, self.ui.selected_character, busy, &status, self.ui.delete_confirm.is_some(), &mut requests);

@@ -7,7 +7,7 @@
 //! LOGIN  op 0  → LOGIN op 0 : clé de hachage (8 caractères, champ 1)
 //! LOGIN  op 1  (compte et mot de passe chiffrés RC4 avec la clé) → LOGIN op 1, ou op 15 + résultat
 //! LOGIN  op 3  (nom du monde, champ 7) → op 3, puis op 4 par personnage (mini CHAR_INFO), op 5
-//! LOGIN  op 6  → un paquet CHARACTER par personnage, puis LOGIN op 7
+//! LOGIN  op 6  → un paquet CHARACTER par personnage (suivi de GUILD op 8 s'il est d'une guilde), puis LOGIN op 7
 //! LOGIN  op 10 → personnages de base de l'écran de création, puis LOGIN op 10
 //! LOGIN  op 11 (mini CHAR_INFO : TID, nom, cheveux, visage) → op 11, CHARACTER, op 12 (CID champ 6)
 //! LOGIN  op 8  (mini CHAR_INFO : nom) → CHAR_MANAGER op 11 (clé d'auth champ 6), LOGIN op 8 (adresse champ 9)
@@ -37,6 +37,12 @@ pub struct CharacterSummary {
     /// Visage et coiffure (champs 20 et 21 du paquet CHARACTER), 0 s'ils manquent.
     pub face: i32,
     pub hair: i32,
+    /// Expérience (`FACTOR_POINT` 3 + 4 << 32) et points de meurtrier (`FACTOR_STATUS` 11) des facteurs.
+    pub exp: u64,
+    pub murderer: i32,
+    /// Guilde, donnée par l'op 8 de guilde qui suit le paquet CHARACTER (`FUN_1401fa8b0` d'Archonia retrouve le
+    /// personnage par le nom du membre, champ 16).
+    pub guild: Option<String>,
 }
 
 /// Billet d'entrée remis par le serveur de connexion.
@@ -93,6 +99,7 @@ pub fn character_summary(p: &Incoming) -> Option<CharacterSummary> {
         .and_then(|(_, v)| v.get(7).cloned().flatten())
         .and_then(|v| v.as_i64())
         .unwrap_or(0) as i32;
+    let stats = p.get(7).and_then(Value::as_bytes).and_then(crate::world::decode_character_stats);
     Some(CharacterSummary {
         cid,
         tid,
@@ -100,7 +107,21 @@ pub fn character_summary(p: &Incoming) -> Option<CharacterSummary> {
         level,
         face: p.get(20).and_then(Value::as_i64).unwrap_or(0) as i32,
         hair: p.get(21).and_then(Value::as_i64).unwrap_or(0) as i32,
+        exp: stats.as_ref().and_then(|s| s.exp).unwrap_or(0),
+        murderer: stats.as_ref().and_then(|s| s.murderer).unwrap_or(0),
+        guild: None,
     })
+}
+
+/// Op 8 de guilde (`CHAR_DATA`) : nom du membre (mini GUILD_MEMBER du champ 16) et nom de la guilde (champ 2).
+pub fn guild_char_data(p: &Incoming) -> Option<(String, String)> {
+    if !p.is(packet_type::GUILD, Some(crate::guild::op::CHAR_DATA as i64)) {
+        return None;
+    }
+    let guild = p.get(2).and_then(Value::as_text).filter(|g| !g.is_empty())?;
+    let (_, m) = decode_mini(mini::GUILD_MEMBER, p.get(16).and_then(Value::as_bytes)?).ok()?;
+    let member = m.first().cloned().flatten().and_then(|v| v.as_text())?;
+    Some((member, guild))
 }
 
 impl LoginClient {
@@ -222,11 +243,18 @@ impl LoginClient {
                 .conn
                 .expect_where("liste des personnages", |p| {
                     p.packet_type == packet_type::CHARACTER
+                        || p.is(packet_type::GUILD, Some(crate::guild::op::CHAR_DATA as i64))
                         || p.is(packet_type::LOGIN, Some(login_op::CHAR_LIST_FINISH as i64))
                 })
                 .await?;
             if p.packet_type == packet_type::LOGIN {
                 break;
+            }
+            if let Some((member, guild)) = guild_char_data(&p) {
+                if let Some(c) = chars.iter_mut().find(|c: &&mut CharacterSummary| c.name == member) {
+                    c.guild = Some(guild);
+                }
+                continue;
             }
             if let Some(c) = character_summary(&p) {
                 chars.push(c);
@@ -339,6 +367,9 @@ impl LoginClient {
             level: 1,
             face,
             hair,
+            exp: 0,
+            murderer: 0,
+            guild: None,
         });
         let fin = self
             .conn
@@ -468,5 +499,16 @@ mod tests {
         assert_eq!(w.len(), 2);
         assert_eq!(w[0].name, "ArchCore");
         assert_eq!(w[1].status, 1);
+    }
+
+    #[test]
+    fn guilde_de_la_selection() {
+        use archrust_protocol::packet::{build_packet, decode_packet};
+        let s = mini::GUILD_MEMBER;
+        let member = Value::Packet(build_mini(s, &sparse(s, &[(0, Value::str("Alice")), (1, Value::I32(10))])).unwrap());
+        let values = sparse(main::GUILD, &[(0, Value::I8(crate::guild::op::CHAR_DATA)), (1, Value::I32(7)), (2, Value::str("Lames")), (16, member)]);
+        let raw = build_packet(main::GUILD, &values).unwrap();
+        let p = Incoming { packet_type: main::GUILD.id, packet: Some(decode_packet(main::GUILD, &raw).unwrap()), raw };
+        assert_eq!(guild_char_data(&p), Some(("Alice".to_string(), "Lames".to_string())));
     }
 }

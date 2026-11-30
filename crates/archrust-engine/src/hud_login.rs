@@ -6,13 +6,17 @@
 //! `UI_LG_CHARSELECT` est dessiné sur la scène 3D de sélection. L'écran 1024 × 768 est agrandi
 //! sans déformation et centré, et le voile `LG_Base_1024.png` couvre toute la fenêtre. On y trouve :
 //! - **Cadres de personnage** : `CTL_BTN_CHARINFO01…03` (`LG_CharInfo_Base_*`, 170 × 120), centre,
-//!   gauche puis droite, avec nom, niveau (`LoginSlotCharLevel`) et XP.
+//!   gauche puis droite, avec nom et niveau (`LoginSlotCharLevel`). Le cadre du centre a en plus (contrôles
+//!   `CTL_ST_EXP01`, `CTL_ST_GNAME01`, `CTL_ST_VILLIAN01`, absents des deux autres) :
+//!   - XP (`FUN_1405a38a0`) : « `LoginSlotCharExp` 12.34% », expérience sur celle du niveau, « 0.00% » sans elle ;
+//!   - guilde (`FUN_1405a3b10`) : son nom, sinon `sysstr` 762 « No Guild » ;
+//!   - hors-la-loi (`FUN_1405a3f70`) : `sysstr` 288, palier, `sysstr` 12, espace, points, `sysstr` 758
+//!     (« Villain0Level 0Points » tel quel) ; palier 1, 2, 3 à 40, 60, 100 points de meurtrier (`FUN_1401793e0`).
 //! - **Retour / Quitter** : en bas à gauche, sur `LG_2Button_Base.png`.
 //! - **Créer / Supprimer** : en bas à droite, sur `LG_2Button_Base.png`.
 //! - **« Jouer »** (`LoginConnect`) : bouton `CONTROL_8352` sur `LB_XXLargeButton_Base.png`.
 //!
-//! Écart : les boutons de compensation (`CTL_BTN_COMPEN*`) et les lignes guilde et hors-la-loi ne
-//! sont pas affichés, ArchCore n'envoyant pas ces données.
+//! Écart : les boutons de compensation (`CTL_BTN_COMPEN*`) ne sont pas affichés, ArchCore n'envoyant pas ces données.
 
 use super::dialogs_ui::ui_message;
 use super::npc_ui::{button, window};
@@ -36,6 +40,28 @@ pub enum SelectUi {
 pub struct CharSlotView {
     pub name: String,
     pub level: i32,
+    /// Part de l'expérience du niveau (0 à 1), `None` si l'expérience du niveau est inconnue.
+    pub exp_ratio: Option<f64>,
+    pub murderer: i32,
+    pub guild: Option<String>,
+}
+
+/// Palier de hors-la-loi d'Archonia (`FUN_1401793e0`) : 3 dès 100 points de meurtrier, 2 dès 60, 1 dès 40.
+pub fn villain_level(points: i32) -> i32 {
+    match points {
+        100.. => 3,
+        60.. => 2,
+        40.. => 1,
+        _ => 0,
+    }
+}
+
+/// Ligne d'XP (`FUN_1405a38a0`) : « mot 12.34% », « mot 0.00% » sans expérience.
+pub fn exp_line(word: &str, ratio: Option<f64>) -> String {
+    match ratio.filter(|r| *r > 0.0) {
+        Some(r) => format!("{word} {:.2}%", r.min(1.0) * 100.0),
+        None => format!("{word} 0.00%"),
+    }
 }
 
 /// Placement d'un écran 1024 × 768 : agrandi sans déformation, centré.
@@ -83,6 +109,9 @@ pub fn draw_char_select(
     let font = (11.0 * s).max(9.0);
     let play = ui_message(hud, assets, "LoginConnect");
     let level_word = ui_message(hud, assets, "LoginSlotCharLevel");
+    let exp_word = ui_message(hud, assets, "LoginSlotCharExp");
+    let sys = |id: u32| crate::app::npc_glue::sysstr(assets, id).unwrap_or_default();
+    let (villain_word, level_sys, points_word, no_guild) = (sys(288), sys(12), sys(758), sys(762));
     egui::Area::new(egui::Id::new("archonia-char-select"))
         .fixed_pos(screen.min)
         .order(egui::Order::Background)
@@ -145,6 +174,24 @@ pub fn draw_char_select(
                     (*level_ctl, format!("{level_word} {}", slot.level), Color32::WHITE),
                 ] {
                     if let Some(t) = w.control(ctl) {
+                        let tr = lay.rect(t.pos, t.size);
+                        shadow_text(&painter, tr.center(), Align2::CENTER_CENTER, &text, font, color);
+                    }
+                }
+                // Lignes du cadre du centre seulement (les contrôles n'existent que sous `CTL_BTN_CHARINFO01`).
+                let n = i + 1;
+                let guild = slot.guild.clone().filter(|g| !g.is_empty()).unwrap_or_else(|| no_guild.clone());
+                let villain = format!("{villain_word}{}{level_sys} {}{points_word}", villain_level(slot.murderer), slot.murderer);
+                for (ctl, text, color) in [
+                    (format!("CTL_ST_EXP0{n}"), exp_line(&exp_word, slot.exp_ratio), Color32::WHITE),
+                    // Couleur de l'ini (-2628419 = 0xFFD7E4BD).
+                    (format!("CTL_ST_GNAME0{n}"), guild, Color32::from_rgb(0xD7, 0xE4, 0xBD)),
+                    (format!("CTL_ST_VILLIAN0{n}"), villain, Color32::WHITE),
+                ] {
+                    if text.is_empty() {
+                        continue;
+                    }
+                    if let Some(t) = w.control(&ctl) {
                         let tr = lay.rect(t.pos, t.size);
                         shadow_text(&painter, tr.center(), Align2::CENTER_CENTER, &text, font, color);
                     }
@@ -399,4 +446,18 @@ pub fn draw_char_create(ctx: &egui::Context, hud: &mut HudState, assets: &Assets
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paliers_et_xp() {
+        assert_eq!([0, 39, 40, 59, 60, 99, 100, 500].map(villain_level), [0, 0, 1, 1, 2, 2, 3, 3]);
+        assert_eq!(exp_line("Exp", Some(0.123456)), "Exp 12.35%");
+        assert_eq!(exp_line("Exp", Some(2.0)), "Exp 100.00%");
+        assert_eq!(exp_line("Exp", None), "Exp 0.00%");
+        assert_eq!(exp_line("Exp", Some(0.0)), "Exp 0.00%");
+    }
 }

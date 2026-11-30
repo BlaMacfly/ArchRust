@@ -652,6 +652,12 @@ impl HudState {
         self.buff_draw_trace.retain(|tid, _| self.buffs.iter().any(|b| b.skill_tid == *tid));
     }
 
+    /// Expérience du niveau `level` (`LevelUpExp.txt`), si elle est connue.
+    pub fn level_exp(&mut self, assets: &Assets, level: i32) -> Option<u64> {
+        let table = self.exp_table.get_or_insert_with(|| load_exp_table(assets));
+        table.get(&level).copied().filter(|&n| n > 0)
+    }
+
     /// Part de l'expérience du niveau courant, entre 0 et 1, si le niveau et la table sont connus.
     pub fn exp_ratio(&mut self, assets: &Assets) -> Option<f32> {
         let level = self.stats.level?;
