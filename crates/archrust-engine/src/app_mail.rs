@@ -21,7 +21,8 @@
 //!
 //! Pièce jointe refusée au dépôt, sans message (`FUN_14063a230`), pour les codes de `attachment_check` : objet de la
 //! boutique (10), hors de l'inventaire (8), lié (7, `BoundType` 1 comme ArchCore), interdit (5).
-//! Écarts : ni sons ni infobulle de la pièce jointe.
+//! Ni sons ni infobulle de pièce jointe : Archonia n'en a pas (événements `MAIL_*` sans `Action=5`, grilles
+//! `CTL_GRID_ITEM` sans rappel d'infobulle, seulement `MAIL_WRITE_MVEND` / `MAIL_WRITE_MOVE`).
 
 use super::App;
 use crate::assets::Assets;

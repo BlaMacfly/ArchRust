@@ -94,8 +94,9 @@ fn edit_text(painter: &egui::Painter, r: Rect, text: &str, font: f32) {
     clip.galley(r.min, galley, Color32::WHITE);
 }
 
-/// Liste déroulante d'Archonia (`Common_Combo_Medium_a/b.png`) : rend le choix fait.
-fn combo(ctx: &egui::Context, ui: &mut egui::Ui, hud: &mut HudState, assets: &Assets, painter: &egui::Painter, r: Rect, c: &UiControl, choices: &[String], chosen: usize, font: f32) -> Option<usize> {
+/// Liste déroulante d'Archonia (`Common_Combo_Medium_a/b.png`) : rend le choix fait. Aussi celles
+/// d'`UI_PartyOption` (`hud_party.rs`) ; [`combo_toggle`] l'ouvre ou la ferme depuis un autre contrôle.
+pub(super) fn combo(ctx: &egui::Context, ui: &mut egui::Ui, hud: &mut HudState, assets: &Assets, painter: &egui::Painter, r: Rect, c: &UiControl, choices: &[String], chosen: usize, font: f32) -> Option<usize> {
     let resp = ui.interact(r, egui::Id::new(("siege-combo", &c.name)), egui::Sense::click());
     let tex = if resp.hovered() { c.textures.get(1).or(c.textures.first()) } else { c.textures.first() };
     if let Some((_, t)) = tex.cloned() {
@@ -130,6 +131,15 @@ fn combo(ctx: &egui::Context, ui: &mut egui::Ui, hud: &mut HudState, assets: &As
     }
     ui.data_mut(|d| d.insert_temp(popup, open));
     picked
+}
+
+/// Ouvre ou ferme la liste de la liste déroulante `name` (bouton flèche à côté d'elle).
+pub(super) fn combo_toggle(ctx: &egui::Context, name: &str) {
+    let popup = egui::Id::new(("siege-combo-open", &name.to_string()));
+    ctx.data_mut(|d| {
+        let open = d.get_temp::<bool>(popup).unwrap_or(false);
+        d.insert_temp(popup, !open);
+    });
 }
 
 /// Fenêtre de siège `name` : fond, textes fixes, boutons, contenu de `view`. Rend les clics.

@@ -13,8 +13,9 @@
 //! et en 175, 45 + 36 × ligne pour un membre (liste `CONTROL_5282`). Un cadre mort prend
 //! `Party_Base_Dead.png` (texture 4) ; la cible sélectionnée, la texture « c ».
 //!
-//! Écarts : les listes déroulantes d'`UI_PartyOption` (type 5) passent au choix suivant à chaque
-//! clic ; le menu d'un membre ajoute aux entrées du groupe celles du menu d'un joueur ciblé (échange,
+//! Listes déroulantes d'`UI_PartyOption` (type 5, partage du butin et de l'XP, chef seulement) : la liste s'ouvre
+//! sur le contrôle ou sur sa flèche (`CONTROL_16250`, `CONTROL_19560`) ; le choix attend « Appliquer » (`CONTROL_11091`).
+//! Écarts : le menu d'un membre ajoute aux entrées du groupe celles du menu d'un joueur ciblé (échange,
 //! chuchotement, ami, ignorer, invitation de guilde, suivre : `TargetMenuUi`, traitées par `app_buddy.rs`) ; les
 //! améliorations des membres
 //! (grille `CONTROL_26869`) ne sont pas dessinées faute de données.
@@ -279,10 +280,9 @@ fn draw_options(ctx: &egui::Context, hud: &mut HudState, assets: &Assets, view: 
     let label_of = |hud: &mut HudState, choices: &[(i32, &'static str)], v: i32| {
         choices.iter().find(|(c, _)| *c == v).map(|(_, k)| ui_message(hud, assets, k)).unwrap_or_default()
     };
-    let next = |choices: &[(i32, &'static str)], v: i32| {
-        let i = choices.iter().position(|(c, _)| *c == v).map_or(0, |i| (i + 1) % choices.len().max(1));
-        choices.get(i).map_or(v, |(c, _)| *c)
-    };
+    let item_labels: Vec<String> = view.item_choices.iter().map(|(_, k)| ui_message(hud, assets, k)).collect();
+    let exp_labels: Vec<String> = view.exp_choices.iter().map(|(_, k)| ui_message(hud, assets, k)).collect();
+    let mut picked: Option<(bool, i32)> = None;
     let item = st.pending_item.unwrap_or(view.item_division);
     let exp = st.pending_exp.unwrap_or(view.exp_type);
     let mut clicked = None;
@@ -303,11 +303,17 @@ fn draw_options(ctx: &egui::Context, hud: &mut HudState, assets: &Assets, view: 
                 match (c.kind, c.name.as_str()) {
                     (5, "CONTROL_30485") | (5, "CONTROL_29990") => {
                         let item_combo = c.name == "CONTROL_30485";
-                        let text = if item_combo { label_of(hud, &view.item_choices, item) } else { label_of(hud, &view.exp_choices, exp) };
-                        let resp = button(ctx, ui, hud, assets, &painter, r, c, "", font, view.i_lead, ("party-combo", &c.name));
-                        shadow_text(&painter, r.left_center() + Vec2::new(4.0 * s, 0.0), Align2::LEFT_CENTER, &text, font, Color32::WHITE);
-                        if resp.clicked() {
-                            clicked = Some(c.name.clone());
+                        let (choices, labels, current) = if item_combo { (&view.item_choices, &item_labels, item) } else { (&view.exp_choices, &exp_labels, exp) };
+                        if view.i_lead {
+                            let chosen = choices.iter().position(|(v, _)| *v == current).unwrap_or(0);
+                            if let Some(i) = super::siege_ui::combo(ctx, ui, hud, assets, &painter, r, c, labels, chosen, font) {
+                                picked = choices.get(i).map(|(v, _)| (item_combo, *v));
+                            }
+                        } else {
+                            // Hors chef : le choix courant, liste fermée et inactive.
+                            let text = label_of(hud, choices, current);
+                            button(ctx, ui, hud, assets, &painter, r, c, "", font, false, ("party-combo", &c.name));
+                            shadow_text(&painter, r.left_center() + Vec2::new(4.0 * s, 0.0), Align2::LEFT_CENTER, &text, font, Color32::WHITE);
                         }
                     }
                     (2, "CONTROL_6401") => {
@@ -335,9 +341,14 @@ fn draw_options(ctx: &egui::Context, hud: &mut HudState, assets: &Assets, view: 
                 }
             }
         });
+    match picked {
+        Some((true, v)) => st.pending_item = Some(v),
+        Some((false, v)) => st.pending_exp = Some(v),
+        None => {}
+    }
     match clicked.as_deref() {
-        Some("CONTROL_30485" | "CONTROL_16250") if view.i_lead => st.pending_item = Some(next(&view.item_choices, item)),
-        Some("CONTROL_29990" | "CONTROL_19560") if view.i_lead => st.pending_exp = Some(next(&view.exp_choices, exp)),
+        Some("CONTROL_16250") if view.i_lead => super::siege_ui::combo_toggle(ctx, "CONTROL_30485"),
+        Some("CONTROL_19560") if view.i_lead => super::siege_ui::combo_toggle(ctx, "CONTROL_29990"),
         Some("CONTROL_8003") => {
             let name = st.invite.trim().to_string();
             if !name.is_empty() {

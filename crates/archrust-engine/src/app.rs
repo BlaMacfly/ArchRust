@@ -2544,6 +2544,7 @@ impl App {
                 crate::hud::MenuUi::CashInventory => self.petbag.toggle_cash(),
                 crate::hud::MenuUi::CashMall => self.cash_mall.toggle(self.net.as_ref()),
                 crate::hud::MenuUi::MiniMap => self.minimap_toggle(),
+                crate::hud::MenuUi::WorldMap => self.worldmap_toggle(),
             }
         }
     }

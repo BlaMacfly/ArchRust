@@ -4,9 +4,11 @@
 //! 92 × 21 `CB_Button_Small*`, posées par `UIPos=1`). Ils remplacent les boutons egui
 //! « Inventaire » et « Groupe ».
 //!
-//! Écart : seules les entrées dont la fenêtre existe dans ArchRust sont affichées (quêtes,
-//! inventaire, personnage, compétences de combat et de production, amis, ignorés, courrier, guilde, groupe, options, aide, menu `UI_EXIT`, boutique et
-//! inventaire Cash du menu Chantra) ; un bouton sans entrée gérée (monde) reste inactif.
+//! Entrées affichées : quêtes, inventaire, personnage, compétences de combat et de production, amis, ignorés, salons,
+//! courrier, guilde, groupe, actions sociales, carte du monde, minicarte, options, aide, menu `UI_EXIT`, boutique et
+//! inventaire Cash du menu Chantra. Écarté : « Radar » (`Raider_ToggleUI`, ajout d'Archonia sans fenêtre, voir
+//! `app_hotkey.rs`). Une entrée se désigne par le nom de son contrôle, suivi de `@rappel` quand le nom se répète (les
+//! deux `MenuBtnWorld` d'`UI_MainMenuWorld`).
 
 use super::npc_ui::{button, window};
 use super::*;
@@ -44,6 +46,8 @@ pub enum MenuUi {
     CashMall,
     /// Minicarte ouverte ou fermée (`MenuBtnMiniMap`, `MiniMap_ToggleUI`).
     MiniMap,
+    /// Carte du monde (second `MenuBtnWorld`, `WorldMap_ToggleUI`, touche M).
+    WorldMap,
 }
 
 /// Bouton principal → (liste, entrées gérées).
@@ -58,9 +62,9 @@ const MENUS: [(&str, &str, &[(&str, MenuUi)]); 5] = [
         "UI_MainMenuCommunity",
         &[("MenuBtnBuddyList", MenuUi::Friends), ("MenuBtnBanList", MenuUi::IgnoreList), ("MenuBtnCreateChannel", MenuUi::CreateChannel), ("MenuBtnJoinChannel", MenuUi::JoinChannel), ("MenuBtn", MenuUi::Mailbox), ("MenuBtnGuild", MenuUi::Guild), ("CONTROL_15350", MenuUi::Party), ("CONTROL_10281", MenuUi::Emotes)],
     ),
-    // Monde : la minicarte (`MenuBtnMiniMap`, `MiniMap_ToggleUI`) ; le radar d'Archonia et la carte du monde (deux
-    // contrôles `MenuBtnWorld` du même nom) ne sont pas repris ici.
-    ("MainBtnWorld", "UI_MainMenuWorld", &[("MenuBtnMiniMap", MenuUi::MiniMap)]),
+    // Monde : carte du monde (`MenuBtnWorld` de rappel `WorldMap_ToggleUI`) et minicarte (`MenuBtnMiniMap`) ; le radar
+    // (premier `MenuBtnWorld`, `Raider_ToggleUI`) est écarté.
+    ("MainBtnWorld", "UI_MainMenuWorld", &[("MenuBtnWorld@WorldMap_ToggleUI", MenuUi::WorldMap), ("MenuBtnMiniMap", MenuUi::MiniMap)]),
     // Boutique Chantra (`MenuBtnRoniMall`, `CashMallOpenUI`, voir `app_cashmall.rs`) et inventaire Cash.
     ("MainBtnChantra", "UI_MainMenuChantra", &[("MenuBtnRoniMall", MenuUi::CashMall), ("MenuBtnRoniInventory", MenuUi::CashInventory)]),
     ("MainBtnOption", "UI_MainMenuOptions", &[("MenuBtnEnvironment", MenuUi::Options), ("MenuBtnHelp", MenuUi::Help), ("MenuBtnExit", MenuUi::Exit)]),
@@ -132,7 +136,8 @@ fn draw_menus(ctx: &egui::Context, hud: &mut HudState, assets: &Assets, open: &m
             let painter = ui.painter().clone();
             let mut y = 0.0;
             for (name, action) in entries.iter() {
-                let Some(c) = w.control(name) else { continue };
+                let (ctl, callback) = name.split_once('@').map_or((*name, None), |(n, a)| (n, Some(a)));
+                let Some(c) = w.controls.iter().find(|c| c.name == ctl && callback.is_none_or(|a| c.action.as_deref() == Some(a))) else { continue };
                 let r = Rect::from_min_size(at + Vec2::new(0.0, y) * s, Vec2::new(c.size[0], c.size[1]) * s);
                 y += c.size[1];
                 ui.allocate_rect(r, egui::Sense::hover());
