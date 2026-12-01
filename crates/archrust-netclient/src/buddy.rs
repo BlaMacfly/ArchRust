@@ -15,7 +15,16 @@
 //! op 15 liste        C → S : ignorés d'`IgnoreList.txt` (second schéma `BUDDY_LIST`)
 //! ```
 //!
-//! Les ops 10 à 14 (relation « Buddy », mentor et disciple) ne sont pas traitées.
+//!
+//! Relation « Buddy » (mentor et disciple ; champ 5 de l'entrée : 0 aucune, 1 mon mentor, 2 mon disciple) :
+//!
+//! ```text
+//! op 10 proposition  C → S : ami choisi (`FUN_1402ac4b0` : nom, drapeaux, région -1, relation) ; S → C : reçue
+//! op 11 fin          dans les deux sens (champ 5 = 0 à la réception)
+//! op 12 acceptée     C → S : réponse « oui » (`FUN_1402ac630`) ; S → C : relation établie (champ 5)
+//! op 13 refusée      C → S : réponse « non » (`FUN_1402ac6f0`) ; S → C : sans abonné dans Archonia
+//! op 14 fenêtre      S → C : ouvre `UI_MentorBuddy` (`FUN_140737840`)
+//! ```
 
 use archrust_protocol::packet::{sparse, Value};
 use archrust_protocol::schema::{main, packet_type, Schema};
@@ -30,6 +39,11 @@ pub mod op {
     pub const REGION: i8 = 7;
     pub const RESULT: i8 = 8;
     pub const LIST_END: i8 = 9;
+    pub const MENTOR_REQUEST: i8 = 10;
+    pub const MENTOR_END: i8 = 11;
+    pub const MENTOR_ACCEPT: i8 = 12;
+    pub const MENTOR_REJECT: i8 = 13;
+    pub const MENTOR_OPEN: i8 = 14;
     pub const IGNORE_LIST: i8 = 15;
 }
 
@@ -102,6 +116,12 @@ pub enum BuddyCommand {
     Region(String),
     /// Ignorés lus dans `IgnoreList.txt` après l'op 9 (op 15, 30 au plus).
     IgnoreList(Vec<(String, u32)>),
+    /// Proposition de relation « Buddy » à l'ami choisi (op 10).
+    MentorRequest(BuddyEntry),
+    /// Réponse à une proposition reçue (op 12 oui, op 13 non), avec l'entrée reçue.
+    MentorAnswer { entry: BuddyEntry, accept: bool },
+    /// Fin de la relation avec cet ami (op 11, `MentorDeleteConfirm` du client de l'épisode 8).
+    MentorEnd(BuddyEntry),
 }
 
 /// Paquets reçus.
@@ -124,6 +144,13 @@ pub enum BuddyEvent {
     Result(i32),
     /// Fin de la liste initiale (op 9).
     ListEnd,
+    /// Proposition de relation « Buddy » reçue (op 10 : nom du mentor candidat, relation proposée).
+    MentorRequested(BuddyEntry),
+    /// Relation terminée (op 11) ou établie (op 12) : nom de l'ami et nouvelle relation.
+    MentorEnded(BuddyEntry),
+    MentorAccepted(BuddyEntry),
+    /// Ouvrir `UI_MentorBuddy` (op 14).
+    MentorOpen,
 }
 
 /// Nom en `char[33]` (32 octets utiles au plus), en CP1252 comme la discussion.
@@ -160,6 +187,12 @@ pub fn command_packet(cmd: &BuddyCommand, me: i32) -> (&'static Schema, Vec<Opti
         BuddyCommand::Remove(e) => (s, entry_packet(s, op::REMOVE, me, &e.name, e.flags, -1, e.relation)),
         BuddyCommand::Options(e) => (s, entry_packet(s, op::OPTIONS, me, &e.name, e.flags, -1, e.relation)),
         BuddyCommand::Region(name) => (s, entry_packet(s, op::REGION, me, name, flag::FRIEND, 0, 0)),
+        BuddyCommand::MentorRequest(e) => (s, entry_packet(s, op::MENTOR_REQUEST, me, &e.name, e.flags, -1, e.relation)),
+        BuddyCommand::MentorAnswer { entry: e, accept } => {
+            let o = if *accept { op::MENTOR_ACCEPT } else { op::MENTOR_REJECT };
+            (s, entry_packet(s, o, me, &e.name, e.flags, -1, e.relation))
+        }
+        BuddyCommand::MentorEnd(e) => (s, entry_packet(s, op::MENTOR_END, me, &e.name, e.flags, -1, e.relation)),
         BuddyCommand::IgnoreList(list) => {
             let l = main::BUDDY_LIST;
             let list = &list[..list.len().min(MAX_ENTRIES)];
@@ -203,7 +236,7 @@ fn cp1252(bytes: &[u8]) -> String {
     encoding_rs::WINDOWS_1252.decode(&bytes[..end]).0.trim().to_string()
 }
 
-/// Paquet AgpmBuddy traduit, sinon `None` (ops 10 à 15 comprises : rien à faire).
+/// Paquet AgpmBuddy traduit, sinon `None` (op 13 et op 15 : rien à faire).
 pub fn translate(ptype: u8, values: &[Option<Value>]) -> Option<BuddyEvent> {
     if ptype != packet_type::BUDDY {
         return None;
@@ -221,6 +254,10 @@ pub fn translate(ptype: u8, values: &[Option<Value>]) -> Option<BuddyEvent> {
         op::REGION => BuddyEvent::Region { name, region: int(4).unwrap_or(-1) as i32 },
         op::RESULT => BuddyEvent::Result(int(6).unwrap_or(0) as i32),
         op::LIST_END => BuddyEvent::ListEnd,
+        op::MENTOR_REQUEST => BuddyEvent::MentorRequested(entry()),
+        op::MENTOR_END => BuddyEvent::MentorEnded(entry()),
+        op::MENTOR_ACCEPT => BuddyEvent::MentorAccepted(entry()),
+        op::MENTOR_OPEN => BuddyEvent::MentorOpen,
         _ => return None,
     })
 }
@@ -295,8 +332,32 @@ mod tests {
         assert_eq!(translate(0x2b, &pkt(7, "Arthas", flag::FRIEND, 12, 0)), Some(BuddyEvent::Region { name: "Arthas".into(), region: 12 }));
         assert_eq!(translate(0x2b, &pkt(8, "", 0, -1, 2)), Some(BuddyEvent::Result(2)));
         assert_eq!(translate(0x2b, &pkt(9, "", 0, 0, 0)), Some(BuddyEvent::ListEnd));
-        // Mentor (ops 10 à 14) : ignoré.
-        assert_eq!(translate(0x2b, &pkt(12, "Arthas", 0, -1, 0)), None);
+        // Relation « Buddy » : relation (champ 5) gardée ; op 13 sans effet.
+        let rel = |op: i8, relation: i32| roundtrip(s, &entry_packet(s, op, 42, "Arthas", flag::FRIEND, -1, relation));
+        let e = |relation| BuddyEntry { name: "Arthas".into(), flags: flag::FRIEND, relation };
+        assert_eq!(translate(0x2b, &rel(10, 1)), Some(BuddyEvent::MentorRequested(e(1))));
+        assert_eq!(translate(0x2b, &rel(12, 2)), Some(BuddyEvent::MentorAccepted(e(2))));
+        assert_eq!(translate(0x2b, &rel(11, 0)), Some(BuddyEvent::MentorEnded(e(0))));
+        assert_eq!(translate(0x2b, &rel(14, 0)), Some(BuddyEvent::MentorOpen));
+        assert_eq!(translate(0x2b, &rel(13, 0)), None);
         assert_eq!(translate(0x2a, &pkt(1, "Arthas", 0, -1, 0)), None);
+    }
+
+    /// Demandes de relation (`FUN_1402ac4b0`, `FUN_1402ac630`, `FUN_1402ac6f0`) : ops 10, 12, 13, et 11.
+    #[test]
+    fn relation_buddy() {
+        let e = BuddyEntry { name: "Jaina".into(), flags: flag::FRIEND | flag::ONLINE, relation: 1 };
+        for (cmd, op) in [
+            (BuddyCommand::MentorRequest(BuddyEntry { relation: 0, ..e.clone() }), 10),
+            (BuddyCommand::MentorAnswer { entry: e.clone(), accept: true }, 12),
+            (BuddyCommand::MentorAnswer { entry: e.clone(), accept: false }, 13),
+            (BuddyCommand::MentorEnd(e.clone()), 11),
+        ] {
+            let (s, v) = command_packet(&cmd, 42);
+            let v = roundtrip(s, &v);
+            assert_eq!((int(&v, 0), int(&v, 1), int(&v, 4)), (Some(op), Some(42), Some(-1)));
+            assert_eq!(v[2].as_ref().and_then(Value::as_text).as_deref(), Some("Jaina"));
+            assert_eq!(int(&v, 5), Some(if op == 10 { 0 } else { 1 }));
+        }
     }
 }

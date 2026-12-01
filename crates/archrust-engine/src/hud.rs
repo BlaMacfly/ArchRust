@@ -91,7 +91,7 @@ pub use product_ui::{draw_compose, draw_pdskill, draw_pdskill_buy, ComposeUi, Co
 
 #[path = "hud_buddy.rs"]
 mod buddy_ui;
-pub use buddy_ui::{draw_add_name, draw_ban_list, draw_buddy_list, draw_target_menu, BanListView, BuddyListView, BuddyUi, TargetMenuUi, LIST_ROWS as BUDDY_LIST_ROWS};
+pub use buddy_ui::{draw_add_name, draw_ban_list, draw_buddy_list, draw_mentor_list, draw_target_menu, BanListView, BuddyListView, BuddyUi, MentorListView, TargetMenuUi, LIST_ROWS as BUDDY_LIST_ROWS};
 
 #[path = "hud_mail.rs"]
 mod mail_ui;

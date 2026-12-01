@@ -24,17 +24,29 @@
 //! * discussion (`FUN_140734810`, rappel 13 d'AgpmChatting) : tout message d'un ignoré à « Block Chat » est
 //!   écarté.
 //!
+//! Relation « Buddy » (mentor et disciple, `UI_MentorBuddy`, relevée dans Archonia et dans le client de Webzen de 2017) :
+//! * fenêtre ouverte par l'op 14 (`FUN_140737840` : bouton « Invite » inactif, aucune ligne choisie) ou `/mentorat`
+//!   (`BuddyMentorList_Toggle`, que l'ini ne relie à aucun contrôle) ; liste = la liste d'amis ;
+//! * ligne choisie (`FUN_140735940`) : bouton « Break » (`sysstr` 807) s'il y a une relation, sinon « Invite » (806),
+//!   actif ; « Invite » (`FUN_140735360`) : `MentorRequestConfirm`, puis op 10 ; « Break » : `MentorDeleteConfirm`
+//!   puis op 11, comme le client de l'épisode 8 (Archonia refuse la rupture avec un texte anglais ajouté) ;
+//! * proposition reçue (op 10, `FUN_140735750`) : `MentorRequestConfirm` avec le nom, puis op 12 (oui) ou 13 (non)
+//!   (les deux lignes anglaises qu'Archonia ajoute ne sont pas reprises) ;
+//! * op 12 (`FUN_140735610`) : `MentorRequestAccept` (« [moi] and [lui] … ») ; op 11 (`FUN_140735510`) :
+//!   `MentorDelete` ; la relation de l'ami prend la valeur reçue (`FUN_1402acc70`) ; op 13 : rien ; op 8 : codes 12
+//!   `MentorInvalidProcess` et 14 `MentorNotInviteBuddy`.
+//!
 //! **Fichier** : `IgnoreList.txt` est commun à tous les personnages du PC, comme dans Archonia ; ArchRust le
 //! range dans le dossier des SavedVariables (`saved-variables/IgnoreList.txt`). Il est réécrit après la fin
 //! de la liste initiale à chaque changement de la liste d'ignorés.
 //!
 //! Écarts : la touche F d'Archonia (`Hotkey=0:33` « Friends ») reste l'attaque d'ArchRust ; la liste d'amis
-//! s'ouvre par le menu Communauté ou `/amis`. Le mentor (« Buddy », ops 10 à 14, `UI_MentorBuddy`) n'est pas
-//! fait. Le nom de région est celui de `RegionTemplate.ini` (coréen), sans le glossaire d'Archonia.
+//! s'ouvre par le menu Communauté ou `/amis`. Le nom de région est celui de `RegionTemplate.ini` (coréen), sans le
+//! glossaire d'Archonia.
 
 use super::App;
 use crate::assets::Assets;
-use crate::hud::{BanListView, BuddyListView, BuddyUi, HudState, TargetMenuUi, BUDDY_LIST_ROWS};
+use crate::hud::{BanListView, BuddyListView, BuddyUi, HudState, MentorListView, TargetMenuUi, BUDDY_LIST_ROWS};
 use crate::net::NetLink;
 use crate::ui::UiState;
 use archrust_netclient::buddy::{flag, result, BuddyCommand, BuddyEntry, BuddyEvent, MAX_ENTRIES, NAME_MAX};
@@ -57,7 +69,14 @@ const SYS_CANNOT_ADD: u32 = 715;
 enum Ask {
     RemoveFriend(BuddyEntry),
     RemoveBan(BuddyEntry),
+    /// Relation « Buddy » : proposer (op 10) ou rompre (op 11).
+    MentorInvite(BuddyEntry),
+    MentorBreak(BuddyEntry),
 }
+
+/// `sysstr` du bouton de `UI_MentorBuddy` : « Invite », « Break ».
+const SYS_MENTOR_INVITE: u32 = 806;
+const SYS_MENTOR_BREAK: u32 = 807;
 
 #[derive(Default)]
 pub struct BuddyGlue {
@@ -78,6 +97,11 @@ pub struct BuddyGlue {
     detail: String,
     /// Demandes d'ami reçues, à confirmer une à une.
     requests: VecDeque<String>,
+    /// `UI_MentorBuddy` ouverte, ligne choisie, première ligne ; propositions de relation reçues.
+    pub show_mentor: bool,
+    sel_mentor: Option<usize>,
+    first_mentor: usize,
+    mentor_requests: VecDeque<BuddyEntry>,
     ask: Option<(Ask, String)>,
     /// Boîtes « OK » d'Archonia en attente.
     info: VecDeque<String>,
@@ -184,7 +208,8 @@ impl BuddyGlue {
 
     /// Ferme les fenêtres ouvertes (Échap) ; vrai s'il y en avait.
     pub fn close_windows(&mut self) -> bool {
-        let open = self.show_friends || self.show_bans || self.add_friend.is_some() || self.add_ban.is_some();
+        let open = self.show_friends || self.show_bans || self.show_mentor || self.add_friend.is_some() || self.add_ban.is_some();
+        self.show_mentor = false;
         self.show_friends = false;
         self.show_bans = false;
         self.add_friend = None;
@@ -209,6 +234,23 @@ impl BuddyGlue {
         self.show_bans = !self.show_bans;
         self.sel_ban = None;
     }
+
+    /// `UI_MentorBuddy` (`FUN_140737840` à l'ouverture : aucune ligne choisie, bouton « Invite » inactif).
+    pub fn toggle_mentor(&mut self) {
+        self.show_mentor = !self.show_mentor;
+        self.sel_mentor = None;
+    }
+
+    fn set_relation(&mut self, name: &str, relation: i32) {
+        if let Some(x) = self.friends.iter_mut().find(|x| x.name.eq_ignore_ascii_case(name)) {
+            x.relation = relation;
+        }
+    }
+}
+
+/// « [%s] … [%s] » : les deux noms dans l'ordre.
+fn fill2(text: &str, a: &str, b: &str) -> String {
+    fill(&fill(text, a), b)
 }
 
 /// Envoi d'une demande d'ami ou d'un ignoré par nom (`BuddyAddFriend_Click`, `BanAdd_Click`).
@@ -263,6 +305,13 @@ pub fn panel(ctx: &egui::Context, glue: &mut BuddyGlue, target: Option<(i32, Str
         let view = BanListView { rows: &rows, selected: glue.sel_ban, first: glue.first_ban, flags };
         crate::hud::draw_ban_list(ctx, hud, assets, &view, &mut out);
     }
+    if glue.show_mentor {
+        let rows: Vec<(String, bool, i32)> = glue.friends.iter().map(|e| (e.name.clone(), e.online(), e.relation)).collect();
+        let selected = glue.sel_mentor.and_then(|i| glue.friends.get(i));
+        let button = super::npc_glue::sysstr(assets, if selected.is_some_and(|e| e.relation != 0) { SYS_MENTOR_BREAK } else { SYS_MENTOR_INVITE }).unwrap_or_default();
+        let view = MentorListView { rows: &rows, selected: glue.sel_mentor, first: glue.first_mentor, button: &button, button_enabled: selected.is_some() };
+        crate::hud::draw_mentor_list(ctx, hud, assets, &view, &mut out);
+    }
     if let Some(text) = glue.add_friend.as_mut() {
         crate::hud::draw_add_name(ctx, hud, assets, false, text, &mut out);
     }
@@ -274,6 +323,16 @@ pub fn panel(ctx: &egui::Context, glue: &mut BuddyGlue, target: Option<(i32, Str
     };
     for a in out {
         match a {
+            BuddyUi::CloseMentor => glue.show_mentor = false,
+            BuddyUi::SelectMentor(i) => glue.sel_mentor = Some(i),
+            BuddyUi::ScrollMentor(step) => scroll(&mut glue.first_mentor, step, glue.friends.len()),
+            BuddyUi::MentorAction => {
+                if let Some(e) = glue.sel_mentor.and_then(|i| glue.friends.get(i)).cloned() {
+                    let (key, ask) = if e.relation != 0 { ("MentorDeleteConfirm", Ask::MentorBreak(e.clone())) } else { ("MentorRequestConfirm", Ask::MentorInvite(e.clone())) };
+                    let text = fill(&glue.text(assets, key), &e.name);
+                    glue.ask = Some((ask, text));
+                }
+            }
             BuddyUi::CloseFriends => glue.show_friends = false,
             BuddyUi::CloseBans => glue.show_bans = false,
             BuddyUi::ScrollFriends(step) => scroll(&mut glue.first_friend, step, glue.friends.len()),
@@ -388,10 +447,19 @@ pub fn panel(ctx: &egui::Context, glue: &mut BuddyGlue, target: Option<(i32, Str
         if let Some(yes) = crate::hud::confirm_box(ctx, hud, assets, "buddy-remove", &text) {
             glue.ask = None;
             if let (true, Some(net)) = (yes, net) {
-                let e = match ask {
-                    Ask::RemoveFriend(e) | Ask::RemoveBan(e) => e,
-                };
-                net.send(Command::Buddy(BuddyCommand::Remove(e)));
+                net.send(Command::Buddy(match ask {
+                    Ask::RemoveFriend(e) | Ask::RemoveBan(e) => BuddyCommand::Remove(e),
+                    Ask::MentorInvite(e) => BuddyCommand::MentorRequest(e),
+                    Ask::MentorBreak(e) => BuddyCommand::MentorEnd(e),
+                }));
+            }
+        }
+    } else if let Some(entry) = glue.mentor_requests.front().cloned() {
+        let text = fill(&glue.text(assets, "MentorRequestConfirm"), &entry.name);
+        if let Some(accept) = crate::hud::confirm_box(ctx, hud, assets, ("mentor-request", &entry.name), &text) {
+            glue.mentor_requests.pop_front();
+            if let Some(net) = net {
+                net.send(Command::Buddy(BuddyCommand::MentorAnswer { entry, accept }));
             }
         }
     } else if let Some(name) = glue.requests.front().cloned() {
@@ -563,6 +631,21 @@ impl App {
                 14 => self.ui.push_chat(glue.text(&assets, "MentorNotInviteBuddy")),
                 _ => {}
             },
+            BuddyEvent::MentorRequested(e) => {
+                if !glue.mentor_requests.iter().any(|r| r.name.eq_ignore_ascii_case(&e.name)) {
+                    glue.mentor_requests.push_back(e);
+                }
+            }
+            BuddyEvent::MentorAccepted(e) | BuddyEvent::MentorEnded(e) => {
+                let key = if e.relation != 0 { "MentorRequestAccept" } else { "MentorDelete" };
+                let me = self.player.as_ref().map(|p| p.name.clone()).unwrap_or_default();
+                self.ui.push_chat(fill2(&glue.text(&assets, key), &me, &e.name));
+                glue.set_relation(&e.name, e.relation);
+            }
+            BuddyEvent::MentorOpen => {
+                glue.show_mentor = true;
+                glue.sel_mentor = None;
+            }
             BuddyEvent::ListEnd => {
                 glue.list_done = true;
                 let me = self.player.as_ref().map(|p| p.name.clone()).unwrap_or_default();
@@ -583,11 +666,13 @@ impl App {
         self.buddy.reset();
     }
 
-    /// `/amis` (`/friends`) et `/ignores` (`/ignore`) : fenêtres de la liste d'amis et d'ignorés.
+    /// `/amis` (`/friends`), `/ignores` (`/ignore`) et `/mentorat` (`/mentor`) : fenêtres de la liste d'amis, d'ignorés et
+    /// de la relation « Buddy ».
     pub(super) fn buddy_slash(&mut self, cmd: &str) -> bool {
         match cmd {
             "/amis" | "/friends" => self.buddy.toggle_friends(),
             "/ignores" | "/ignore" => self.buddy.toggle_bans(),
+            "/mentorat" | "/mentor" => self.buddy.toggle_mentor(),
             _ => return false,
         }
         true

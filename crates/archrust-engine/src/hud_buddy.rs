@@ -10,6 +10,10 @@
 //!   de l'ignoré choisi, boutons Add et Remove ;
 //! * `UI_AddBuddyList` / `UI_AddBanList` : invite, saisie du nom (`ADDBUDDYLIST_EDITBOX`,
 //!   `ADDBANLIST_EDIT`), bouton Add ;
+//! * `UI_MentorBuddy` (« Buddy », relation mentor et disciple, 252 × 390) : liste des amis en lignes de 22 px
+//!   (`MENTOR_RELATION` « O » / « X », `BUDDYLIST_ITEM_ID` nom, `MENTOR_ITEM_STATUS` `Buddylist_On` / `Off`,
+//!   `MENTOR_SELBAR` sur la ligne choisie), colonnes « Relation », « Buddy Name », « Status », bouton
+//!   `MENTOR_ADD_AND_DEL_BTN` (« Invite » / « Break »), « Close » et la croix ;
 //! * `UI_TargetUserMenu` : bouton « Menu » à côté de la cible quand c'est un joueur, qui ouvre
 //!   `UI_TargetCharacterMenu` (entrées gérées : Invite, Trade, Whisper, Add Friend, Ignore User).
 //!
@@ -21,7 +25,7 @@ use super::portal_ui::{control_text, state_button, static_text};
 use super::*;
 
 /// Fenêtres d'amis et d'ignorés, chargées avec le HUD (textes fixes d'`ini_fr`).
-pub(super) const BUDDY_WINDOWS: [&str; 5] = ["UI_BuddyList", "UI_BanList", "UI_AddBuddyList", "UI_AddBanList", "UI_TargetUserMenu"];
+pub(super) const BUDDY_WINDOWS: [&str; 6] = ["UI_BuddyList", "UI_BanList", "UI_AddBuddyList", "UI_AddBanList", "UI_TargetUserMenu", "UI_MentorBuddy"];
 /// Lignes visibles des listes (`List=10`) et leur hauteur.
 pub const LIST_ROWS: usize = 10;
 const ROW_H: f32 = 16.0;
@@ -42,9 +46,26 @@ pub struct BanListView<'a> {
     pub flags: Option<u32>,
 }
 
+/// Ce que montre `UI_MentorBuddy` : amis (nom, en ligne, relation), ligne choisie, première ligne, bouton.
+pub struct MentorListView<'a> {
+    pub rows: &'a [(String, bool, i32)],
+    pub selected: Option<usize>,
+    pub first: usize,
+    /// `Mentor_BtnText` (`sysstr` 806 « Invite » ou 807 « Break ») et `Mentor_Enable_Invite_Button`.
+    pub button: &'a str,
+    pub button_enabled: bool,
+}
+
 /// Demandes des fenêtres d'amis et d'ignorés.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuddyUi {
+    /// `UI_MentorBuddy` : croix ou « Close ».
+    CloseMentor,
+    /// `Mentor_Item_Selected`.
+    SelectMentor(usize),
+    ScrollMentor(i32),
+    /// `Mentor_AddAndDel`.
+    MentorAction,
     CloseFriends,
     SelectFriend(usize),
     ScrollFriends(i32),
@@ -186,6 +207,78 @@ pub fn draw_buddy_list(ctx: &egui::Context, hud: &mut HudState, assets: &Assets,
                 if state_button(ctx, ui, hud, assets, painter, r, c, static_text(c), font, true, ("buddy-list-btn", c.name.as_str())).clicked() {
                     out.push(a);
                 }
+            }
+        }
+    });
+}
+
+/// Fenêtre de la relation « Buddy » (`UI_MentorBuddy`).
+pub fn draw_mentor_list(ctx: &egui::Context, hud: &mut HudState, assets: &Assets, view: &MentorListView, out: &mut Vec<BuddyUi>) {
+    let Some(w) = window(hud, assets, "UI_MentorBuddy") else { return };
+    frame(ctx, hud, assets, &w, "archonia-mentor-list", |ui, hud, layout, origin, painter| {
+        let s = layout.scale;
+        let font = (11.0 * s).max(9.0);
+        let ctl = |n: &str| w.control(n).cloned();
+        let row_h = ctl("BUDDYLIST_ITEM").map_or(22.0, |c| c.size[1]);
+        if let Some(list) = ctl("BUDDYLIST_LISTBOX") {
+            if ui.rect_contains_pointer(layout.rect(origin, list.pos, list.size)) {
+                let wheel = ui.input(|i| i.raw_scroll_delta.y);
+                if wheel.abs() > 0.5 {
+                    out.push(BuddyUi::ScrollMentor(if wheel > 0.0 { -1 } else { 1 }));
+                }
+            }
+        }
+        let (id_c, status_c, bg_c, bar_c, rel_c) = (ctl("BUDDYLIST_ITEM_ID"), ctl("MENTOR_ITEM_STATUS"), ctl("BUDDYLIST_ITEM_BGBTN"), ctl("MENTOR_SELBAR"), ctl("MENTOR_RELATION"));
+        for (k, (name, online, relation)) in view.rows.iter().enumerate().skip(view.first).take(LIST_ROWS) {
+            let dy = (k - view.first) as f32 * row_h;
+            let at = |c: &UiControl| layout.rect(origin, [c.pos[0], c.pos[1] + dy], c.size);
+            // `MentorSelect_Display` : statut « SEL » (barre) sur la ligne choisie.
+            if let Some(c) = bar_c.as_ref().filter(|_| view.selected == Some(k)) {
+                if let Some((_, t)) = c.textures.first() {
+                    control_image(ctx, hud, assets, painter, at(c), c.size, t, 1.0);
+                }
+            }
+            if let Some(c) = &bg_c {
+                if state_button(ctx, ui, hud, assets, painter, at(c), c, "", font, true, ("mentor-row", k)).clicked() {
+                    out.push(BuddyUi::SelectMentor(k));
+                }
+            }
+            if let Some(c) = &id_c {
+                control_text(painter, at(c), c, name, font, None);
+            }
+            if let Some(c) = &status_c {
+                let index = if *online { 2 } else { 1 };
+                if let Some((_, t)) = c.textures.iter().find(|(i, _)| *i == index) {
+                    control_image(ctx, hud, assets, painter, at(c), c.size, t, 1.0);
+                }
+            }
+            // `Mentor_Relation` (`FUN_140735220`) : « O » s'il y a une relation, sinon « X ».
+            if let Some(c) = &rel_c {
+                control_text(painter, at(c), c, if *relation != 0 { "O" } else { "X" }, font, None);
+            }
+        }
+        for c in &w.controls {
+            let r = layout.rect(origin, c.pos, c.size);
+            match c.name.as_str() {
+                "BUDDYLIST_TITLE1" | "CONTROL_19148" | "CONTROL_12481" | "CONTROL_15122" => control_text(painter, r, c, static_text(c), font, None),
+                "MENTOR_SCROLL_UPBTN" | "MENTOR_SCROLL_DNBTN" => {
+                    let up = c.name == "MENTOR_SCROLL_UPBTN";
+                    let enabled = if up { view.first > 0 } else { view.first + LIST_ROWS < view.rows.len() };
+                    if state_button(ctx, ui, hud, assets, painter, r, c, "", font, enabled, ("mentor-scroll", c.name.as_str())).clicked() {
+                        out.push(BuddyUi::ScrollMentor(if up { -1 } else { 1 }));
+                    }
+                }
+                "MENTOR_ADD_AND_DEL_BTN" => {
+                    if state_button(ctx, ui, hud, assets, painter, r, c, view.button, font, view.button_enabled, ("mentor-btn", "action")).clicked() {
+                        out.push(BuddyUi::MentorAction);
+                    }
+                }
+                "MENTOR_CLOSE" | "BUDDYLIST_EXITBTN" => {
+                    if state_button(ctx, ui, hud, assets, painter, r, c, static_text(c), font, true, ("mentor-btn", c.name.as_str())).clicked() {
+                        out.push(BuddyUi::CloseMentor);
+                    }
+                }
+                _ => {}
             }
         }
     });
