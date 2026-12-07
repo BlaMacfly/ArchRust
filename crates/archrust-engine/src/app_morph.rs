@@ -512,7 +512,7 @@ pub fn item_requests(glue: &mut MorphGlue, items: &HashMap<i32, ItemRecord>, fla
 }
 
 impl App {
-    fn morph_me(&self) -> i32 {
+    pub(super) fn morph_me(&self) -> i32 {
         self.player.as_ref().map_or(0, |p| p.cid)
     }
 

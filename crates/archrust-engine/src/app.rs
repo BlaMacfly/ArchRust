@@ -2864,6 +2864,8 @@ impl App {
             self.sync_native_frames(&ctx);
         }
 
+        // Envoi des actions sociales permis (règles d'Archonia, `app_social.rs`), avant la passe egui.
+        self.social.allowed = self.social_allowed();
         let Some(gpu) = &mut self.gpu else {
             return Ok(());
         };

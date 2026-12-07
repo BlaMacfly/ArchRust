@@ -15,8 +15,8 @@
 //!   types 18 et suivants, écran de sélection), clips `character\animation\*.rws` et sons `sound\effect\*.wav`.
 //! * Une action glissée sur la barre de raccourcis y devient un raccourci (objet de grille 0x40) qui la joue au clic
 //!   (`FUN_140618a40`) ; il n'est ni envoyé au serveur ni enregistré (`FUN_1406501c0`), comme dans Archonia.
-//! * Écarts : les contrôles d'envoi d'Archonia (+0xbfc, +0x600, +0x6ae du personnage, sens inconnu) se réduisent à
-//!   « personnage en jeu ».
+//! * Envoi refusé en silence (`FUN_1404b8570`) : monté (`+0xbfc`), mort (statut d'action `+0x6ae` = 2) ou métamorphosé
+//!   (`+0x600`) sauf pour l'Archlord (`FUN_1402944c0` : nom de l'Archlord d'AgpmArchlord).
 
 use super::App;
 use crate::assets::Assets;
@@ -95,6 +95,8 @@ pub struct SocialGlue {
     data: Option<SocialData>,
     /// `UI_SocialAction` ouverte.
     pub open: bool,
+    /// Envoi permis (`App::social_allowed`, posé à chaque image).
+    pub allowed: bool,
 }
 
 impl SocialGlue {
@@ -108,8 +110,8 @@ impl SocialGlue {
     }
 }
 
-pub(super) fn send(net: Option<&NetLink>, kind: u8) {
-    if let Some(net) = net.filter(|_| kind < PLAYER_TYPES) {
+pub(super) fn send(net: Option<&NetLink>, kind: u8, allowed: bool) {
+    if let Some(net) = net.filter(|_| allowed && kind < PLAYER_TYPES) {
         net.send(Command::Social(SocialCommand::Play(kind)));
     }
 }
@@ -129,12 +131,18 @@ pub fn panel(ctx: &egui::Context, glue: &mut SocialGlue, hud: &mut HudState, ass
     for r in out {
         match r {
             SocialUi::Close => glue.open = false,
-            SocialUi::Play(kind) => send(net, kind),
+            SocialUi::Play(kind) => send(net, kind, glue.allowed),
         }
     }
 }
 
 impl App {
+    /// Contrôles d'Archonia avant l'envoi (`FUN_1404b8570`) : pas monté, pas mort, pas métamorphosé sauf l'Archlord.
+    pub(super) fn social_allowed(&self) -> bool {
+        let Some(me) = self.player.as_ref().map(|p| p.cid) else { return false };
+        !self.ride.riding(me) && !self.combat.player_dead && (!self.morph.transformed(self.morph_me()) || self.archlord_is_me())
+    }
+
     /// Op 16 reçue : animation et son de `SOCIAL_PC.txt` pour le TID du personnage.
     pub(super) fn on_social_event(&mut self, ev: SocialEvent) {
         let assets = self.assets.clone();
@@ -164,7 +172,7 @@ impl App {
         let kind = self.social.data(&assets).actions.iter().find(|a| !a.title.is_empty() && (a.title.eq_ignore_ascii_case(cmd) || a.title.eq_ignore_ascii_case(&full))).map(|a| a.kind);
         let Some(kind) = kind else { return false };
         if self.player.is_some() {
-            send(self.net.as_ref(), kind);
+            send(self.net.as_ref(), kind, self.social_allowed());
         }
         true
     }

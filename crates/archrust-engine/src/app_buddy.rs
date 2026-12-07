@@ -14,7 +14,8 @@
 //! * retrait (Remove) : `BuddyList_Select_None` / `BanList_Select_None` sans ligne choisie, sinon
 //!   confirmation `BuddyDeleteBuddyUserConfirm_MsgBox` / `BuddyDeleteBanUserConfirm_MsgBox`, op 4 ;
 //! * ami choisi : op 7, détail « nom » puis « L : région » (`FUN_140735d80`, rien si la région est
-//!   inconnue) ; Party : invitation de groupe par nom (`BuddyList_Invite_Event_Send`) ; Whisper : « /w nom »
+//!   inconnue ; nom de `RegionTemplate.ini` traduit par `RegionGlossary.txt` de la langue, `FUN_14048d970`, sinon le
+//!   nom coréen) ; Party : invitation de groupe par nom (`BuddyList_Invite_Event_Send`) ; Whisper : « /w nom »
 //!   dans la saisie (`sysstr` 542) ;
 //! * réception : op 1 / 4 avec `BuddyList_Add_User` / `BuddyList_Remove_User` après l'op 9 ; op 6 état en
 //!   ligne ; op 8 : 1 `BuddyAlreayExist_MsgBox`, 2 `BuddyOfflineOrNotExist_MsgBox`, 3 et 4 `sysstr` 715 ;
@@ -41,8 +42,7 @@
 //! de la liste initiale à chaque changement de la liste d'ignorés.
 //!
 //! Écarts : la touche F d'Archonia (`Hotkey=0:33` « Friends ») reste l'attaque d'ArchRust ; la liste d'amis
-//! s'ouvre par le menu Communauté ou `/amis`. Le nom de région est celui de `RegionTemplate.ini` (coréen), sans le
-//! glossaire d'Archonia.
+//! s'ouvre par le menu Communauté ou `/amis`.
 
 use super::App;
 use crate::assets::Assets;
@@ -119,6 +119,8 @@ pub struct BuddyGlue {
     ignore_path: Option<PathBuf>,
     messages: Option<HashMap<String, String>>,
     events: Option<HashMap<String, String>>,
+    /// `RegionGlossary.txt` : nom coréen → nom traduit.
+    glossary: Option<HashMap<String, String>>,
 }
 
 /// `%s` remplacé par `value`.
@@ -597,7 +599,9 @@ impl App {
             BuddyEvent::Region { name, region } => {
                 // Nom puis « L : région » ; rien si la région est inconnue.
                 glue.detail.clear();
-                let region_name = u16::try_from(region).ok().and_then(|r| crate::zones::Zones::region_name(&assets, r));
+                let korean = u16::try_from(region).ok().and_then(|r| crate::zones::Zones::region_name(&assets, r));
+                let glossary = glue.glossary.get_or_insert_with(|| super::portal_glue::load_glossary(&assets));
+                let region_name = korean.map(|k| glossary.get(k.trim()).cloned().unwrap_or(k));
                 if let Some(region_name) = region_name {
                     let l = super::npc_glue::sysstr(&assets, SYS_REGION).unwrap_or_default();
                     glue.detail = format!("{name}\n{l} : {region_name}");

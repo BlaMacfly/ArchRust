@@ -1006,7 +1006,7 @@ impl App {
                     _ => {}
                 }
             }
-            Some(Shortcut::Social(kind)) => super::social_glue::send(self.net.as_ref(), kind),
+            Some(Shortcut::Social(kind)) => super::social_glue::send(self.net.as_ref(), kind, self.social_allowed()),
             None => {}
         }
     }
