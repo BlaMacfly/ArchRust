@@ -488,12 +488,26 @@ pub struct Follow {
 
 /// Distance gardée par « Follow » (`41 b8 f4 01 00 00` à `0x1404f9d8c`).
 const FOLLOW_DISTANCE: f32 = 500.0;
-/// Reprise de la marche au plus toutes les… (cadence d'Archonia non relevée).
+/// La demande part quand la cible est au-delà de 1,3 × la distance (FUN_1404b78d0).
+const FOLLOW_SLACK: f32 = 1.3;
+/// Reprise de la demande au plus toutes les… (cadence d'Archonia non relevée : son rappel de position).
 const FOLLOW_REFRESH: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// La marche doit être relancée : le personnage suivi est à plus de 500 unités.
+/// La demande de suivi doit partir : le personnage suivi est au-delà de 650 unités.
 fn follow_needed(me: glam::Vec3, target: glam::Vec3) -> bool {
-    glam::Vec2::new(me.x - target.x, me.z - target.z).length() > FOLLOW_DISTANCE
+    glam::Vec2::new(me.x - target.x, me.z - target.z).length() > FOLLOW_DISTANCE * FOLLOW_SLACK
+}
+
+/// Point à 500 de la cible sur la ligne qui la joint au joueur : où le serveur le fait courir (ArchCore
+/// `presence::follow_point`) ; la marche y part tout de suite, la réponse du serveur la confirme.
+fn follow_point(me: glam::Vec3, target: glam::Vec3) -> glam::Vec3 {
+    let d = glam::Vec2::new(me.x - target.x, me.z - target.z);
+    let len = d.length();
+    if len <= FOLLOW_DISTANCE {
+        return me;
+    }
+    let k = FOLLOW_DISTANCE / len;
+    glam::Vec3::new(target.x + d.x * k, target.y, target.z + d.y * k)
 }
 
 #[cfg(test)]
@@ -503,7 +517,10 @@ mod follow_tests {
     #[test]
     fn distance_du_suivi() {
         assert!(!follow_needed(glam::Vec3::ZERO, glam::Vec3::new(300.0, 900.0, 400.0)));
-        assert!(follow_needed(glam::Vec3::ZERO, glam::Vec3::new(400.0, 0.0, 400.0)));
+        assert!(!follow_needed(glam::Vec3::ZERO, glam::Vec3::new(600.0, 0.0, 0.0)), "dans la marge de 1,3");
+        assert!(follow_needed(glam::Vec3::ZERO, glam::Vec3::new(500.0, 0.0, 500.0)));
+        let p = follow_point(glam::Vec3::new(1000.0, 0.0, 0.0), glam::Vec3::new(0.0, 50.0, 0.0));
+        assert_eq!(p, glam::Vec3::new(500.0, 50.0, 0.0));
     }
 }
 
@@ -520,15 +537,17 @@ impl App {
             return;
         };
         let Some(me) = self.player.as_ref().map(|p| p.position) else { return };
-        if follow_needed(me, target) && f.last.is_none_or(|l| l.elapsed() >= FOLLOW_REFRESH) {
+        // Comme Archonia : seulement immobile (`+0x98 == 0`), la cible au-delà de 650 ; l'op 1 de suivi part, et le
+        // serveur fait courir le joueur jusqu'à 500 de la cible.
+        if !self.walking && follow_needed(me, target) && f.last.is_none_or(|l| l.elapsed() >= FOLLOW_REFRESH) {
             f.last = Some(std::time::Instant::now());
             self.buddy.follow = Some(f);
             if let Some(p) = &mut self.player {
-                p.destination = target;
+                p.destination = follow_point(me, target);
             }
             self.walking = true;
             if let Some(net) = &self.net {
-                net.send(Command::MoveTo { position: me, destination: target });
+                net.send(Command::Follow { target: f.cid, distance: FOLLOW_DISTANCE as i32 });
             }
         }
     }

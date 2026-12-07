@@ -456,6 +456,12 @@ pub enum Command {
     Stop {
         position: Vec3,
     },
+    /// Suivi du personnage `target` à `distance` (AGPMCHARACTER op 1, mini AGPMCHAR_MOVE drapeaux 0x40, comme Archonia
+    /// FUN_1404b78d0) : le serveur fait courir le joueur.
+    Follow {
+        target: i32,
+        distance: i32,
+    },
     Say(String),
     /// Message d'AddOn (`ADDON_SEND`) ; ignoré si le serveur n'a pas accordé `addon-msg`.
     AddonSend {
@@ -1534,6 +1540,18 @@ impl WorldClient {
         self.send_move_flags(position, position, 0x04).await
     }
 
+    /// Demande de suivi (AGPMCHARACTER op 1 : champ 1 le joueur, champ 5 mini AGPMCHAR_MOVE {2 cible, 3 distance,
+    /// 6 drapeaux 0x40, 7 0}), comme Archonia (FUN_1404b78d0).
+    pub async fn send_follow(&mut self, target: i32, distance: i32) -> Result<(), NetError> {
+        let m = build_mini(
+            mini::CHAR_MOVE,
+            &sparse(mini::CHAR_MOVE, &[(2, Value::I32(target)), (3, Value::I32(distance)), (6, Value::I8(0x40)), (7, Value::I8(0))]),
+        )
+        .expect("schéma statique");
+        let values = sparse(main::CHARACTER, &[(0, Value::I8(1)), (1, Value::I32(self.cid)), (5, Value::Packet(m))]);
+        self.conn.send(main::CHARACTER, &values).await
+    }
+
     /// Envoie un message sur le canal « dire » (type 0x0F).
     pub async fn send_say(&mut self, message: &str) -> Result<(), NetError> {
         self.send_chat(0, message).await
@@ -1676,6 +1694,7 @@ impl WorldClient {
                     let r = match cmd {
                         Some(Command::MoveTo { position, destination }) => self.send_move(position, destination).await,
                         Some(Command::Stop { position }) => self.send_stop(position).await,
+                        Some(Command::Follow { target, distance }) => self.send_follow(target, distance).await,
                         Some(Command::Say(m)) => self.send_say(&m).await,
                         Some(Command::Chat { kind, message }) => self.send_chat(kind, &message).await,
                         Some(Command::Whisper { to, message }) => self.send_whisper(&to, &message).await,
