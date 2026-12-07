@@ -1431,7 +1431,8 @@ impl App {
         Some((colored(&format!("{header}[{from}] {message}"), color), mask))
     }
 
-    /// `/G texte`, `/P texte`, `/N texte` (modes de discussion d'Archonia) et commandes de guilde
+    /// `/G texte`, `/P texte`, `/N texte` (modes de discussion d'Archonia), `/U texte` (alliance, type 14 : préfixe
+    /// d'ArchCore, aucun mode d'alliance dans Archonia) et commandes de guilde
     /// d'ArchRust : `/guilde`, `/ginviter [nom]`, `/gquitter`, `/gexclure nom`, `/gannonce texte`,
     /// `/gaccepter`, `/grefuser`, `/gliste [page|nom]`, `/gmembres [nom]`, `/gagrandir`,
     /// `/gsecond nom`, `/gheritier nom`, `/gguerre guilde|appliquer|annuler`, `/gg`, `/galliance guilde|quitter`,
@@ -1441,13 +1442,14 @@ impl App {
         let lower = cmd.to_ascii_lowercase();
         let guild = self.guild.state.name().to_string();
         match lower.as_str() {
-            "/g" | "/p" | "/n" => {
+            "/g" | "/p" | "/n" | "/u" => {
                 if arg.is_empty() {
                     return true;
                 }
                 let kind = match lower.as_str() {
                     "/g" => 3,
                     "/p" => 4,
+                    "/u" => 14,
                     _ => 0,
                 };
                 if let Some(net) = &self.net {
