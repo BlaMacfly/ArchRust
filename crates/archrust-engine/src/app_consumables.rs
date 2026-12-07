@@ -4,8 +4,8 @@
 //! Comportement relevé dans Archonia (AgcmUIItem, AgcmUICharacter, AgcmUISkill2 ; sha256 e9c7609b…) :
 //! * **Orbe de résurrection** (usage 14) : bouton « Use revival item » de `UI_Resurrection` (`Item_UseReverseOrb`,
 //!   `FUN_14053f910`) qui utilise l'orbe trouvé par `FUN_1401c7660` (AGPMITEM op 3) : premier orbe convenable de
-//!   l'inventaire Cash (statut 51), sinon le dernier de l'inventaire (2) puis du sous-inventaire (13), dans l'ordre des
-//!   cases ; convenable = colonne `Level` sans bornes, ou niveau du joueur ≥ minimum et ≤ maximum (« 1;30 ») ;
+//!   l'inventaire Cash (statut 51), sinon le premier lié au propriétaire (drapeau 0x8 du champ 19) ou à défaut le
+//!   dernier de l'inventaire (2) puis du sous-inventaire (13), dans l'ordre des cases ; convenable = colonne `Level` sans bornes, ou niveau du joueur ≥ minimum et ≤ maximum (« 1;30 ») ;
 //! * le bouton est actif (`IsActiveReverseOrb`, `FUN_14053eac0`) si le joueur est mort et qu'un orbe est trouvé ; en
 //!   région de sûreté 2 (bits 2-3 du `Type` de RegionTemplate.ini) l'orbe doit être un objet Cash (`+0x254`) ; jamais
 //!   pour l'ArchLord (`FUN_1402944c0` compare le nom à celui de l'ArchLord) ni dans une région sans le bit 0x100 ;
@@ -53,8 +53,7 @@
 //!   663, usages 24 et 26) partent tels quels dans la discussion, comme toute commande inconnue du client.
 //!
 //! Choix d'ArchRust : aucun contrôle d'`UI_1024X768.ini` n'appelle `Skill_TreeInitialize` ; l'oubli chez le maître
-//! se demande par `/oublier` (`/skillinit`). Écarts : le drapeau `+0x218 & 8` qui fait préférer un orbe de
-//! l'inventaire, le bit 0x2000 de la compétence exclu du compte de `FUN_1402ba630` et la recharge des cases
+//! se demande par `/oublier` (`/skillinit`). Écarts : le bit 0x2000 de la compétence exclu du compte de `FUN_1402ba630` et la recharge des cases
 //! précises `+0x6c40` / `+0x6c48` (ici : toutes les cases du même TID) ne sont pas identifiés.
 //! `UI_SkillInitializeFail` (`Skill_FailSkillInitialize`) n'est ouverte par aucun chemin relevé : non dessinée.
 
@@ -244,9 +243,10 @@ pub fn parse_skill_speeds(text: &str) -> HashMap<String, Vec<(i32, i32)>> {
     out
 }
 
-/// Orbe que le bouton utiliserait (`FUN_1401c7660`) : premier orbe convenable de l'inventaire Cash, sinon le dernier
-/// convenable de l'inventaire puis du sous-inventaire, dans l'ordre des cases.
-pub fn find_orb(items: &HashMap<i32, ItemRecord>, rows: &HashMap<i32, ItemRow>, level: i32) -> Option<i32> {
+/// Orbe que le bouton utiliserait (`FUN_1401c7660`) : premier orbe convenable de l'inventaire Cash, sinon, en
+/// parcourant l'inventaire puis le sous-inventaire dans l'ordre des cases, le premier lié à son propriétaire
+/// (drapeau 0x8 du champ 19, `+0x218 & 8`), à défaut le dernier convenable.
+pub fn find_orb(items: &HashMap<i32, ItemRecord>, rows: &HashMap<i32, ItemRow>, level: i32, flags: &HashMap<i32, u32>) -> Option<i32> {
     let usable = |i: &&ItemRecord| i.template_id.and_then(|t| rows.get(&t)).is_some_and(|r| r.item_type == 1 && r.use_type == USE_REVERSE_ORB && r.level_ok(level));
     let ordered = |status: i8| {
         let mut v: Vec<&ItemRecord> = items.values().filter(|i| i.status == Some(status)).filter(usable).collect();
@@ -256,8 +256,13 @@ pub fn find_orb(items: &HashMap<i32, ItemRecord>, rows: &HashMap<i32, ItemRow>, 
     if let Some(i) = ordered(STATUS_CASH_INVENTORY).first() {
         return Some(i.id);
     }
-    ordered(STATUS_INVENTORY).into_iter().chain(ordered(STATUS_SUB_INVENTORY)).last().map(|i| i.id)
+    let bag: Vec<&ItemRecord> = ordered(STATUS_INVENTORY).into_iter().chain(ordered(STATUS_SUB_INVENTORY)).collect();
+    let owned = bag.iter().find(|i| flags.get(&i.id).is_some_and(|f| f & BOUND_ON_OWNER != 0));
+    owned.or(bag.last()).map(|i| i.id)
 }
+
+/// Drapeau « lié au propriétaire » d'un objet (AGPMITEM champ 19, `Item_Bound_On_Owner`).
+const BOUND_ON_OWNER: u32 = 0x8;
 
 /// `IsActiveReverseOrb` (`FUN_14053eac0`) : `region_type` = `Type` de la région du joueur (inconnue : sans contrôle).
 pub fn orb_active(dead: bool, orb: Option<ItemRow>, region_type: Option<i64>, archlord: bool) -> bool {
@@ -551,10 +556,10 @@ pub fn item_requests(glue: &mut ConsumablesGlue, items: &HashMap<i32, ItemRecord
 }
 
 /// Dessin egui : bouton de l'orbe dans `UI_Resurrection`, `SkillInitConfirm`, `UI_SkillInitializeConfirm`, boîtes.
-pub fn panel(ctx: &egui::Context, glue: &mut ConsumablesGlue, items: &HashMap<i32, ItemRecord>, hud: &mut HudState, assets: &Assets, net: Option<&NetLink>) {
+pub fn panel(ctx: &egui::Context, glue: &mut ConsumablesGlue, items: &HashMap<i32, ItemRecord>, flags: &HashMap<i32, u32>, hud: &mut HudState, assets: &Assets, net: Option<&NetLink>) {
     if glue.me.dead {
         let level = glue.me.level;
-        let orb = find_orb(items, &glue.data(assets).items, level);
+        let orb = find_orb(items, &glue.data(assets).items, level, flags);
         let row = orb.map(|iid| glue.row(assets, items.get(&iid).and_then(|i| i.template_id)));
         let region_type = glue.region_type(assets);
         let active = orb_active(true, row, region_type, glue.me.archlord);
@@ -862,11 +867,15 @@ mod tests {
         items.insert(2, record(2, 1054, STATUS_INVENTORY, [0, 2, 0]));
         items.insert(3, record(3, 7387, STATUS_INVENTORY, [0, 3, 0]));
         // Dernier orbe convenable de l'inventaire (celui « for Novices » ne sert plus au niveau 40).
-        assert_eq!(find_orb(&items, &rows, 40), Some(2));
-        assert_eq!(find_orb(&items, &rows, 10), Some(3));
+        let none = HashMap::new();
+        assert_eq!(find_orb(&items, &rows, 40, &none), Some(2));
+        assert_eq!(find_orb(&items, &rows, 10, &none), Some(3));
+        // Un orbe lié au propriétaire (0x8) passe avant le dernier convenable.
+        let owned = HashMap::from([(1, 0x9)]);
+        assert_eq!(find_orb(&items, &rows, 40, &owned), Some(1));
         // L'inventaire Cash passe d'abord.
         items.insert(4, record(4, 842, STATUS_CASH_INVENTORY, [0, 0, 5]));
-        assert_eq!(find_orb(&items, &rows, 40), Some(4));
+        assert_eq!(find_orb(&items, &rows, 40, &owned), Some(4));
 
         let (orb, cash) = (rows[&1054], rows[&842]);
         assert!(orb_active(true, Some(orb), None, false));

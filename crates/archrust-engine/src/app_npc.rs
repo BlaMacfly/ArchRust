@@ -566,14 +566,17 @@ impl NpcGlue {
     /// « Objectifs de quete » (sysstr 442) et les objectifs (FUN_140658620), « Recompense de quete » (443),
     /// argent (« %d %s », sysstr 10), expérience (« %s %d », sysstr 5), objets, puis « Informations de
     /// quete » (441) et `Dialogue_Start`. Codes de couleur d'Archonia (`<H…>`) et balises d'objets
-    /// (`<ITEM::…>`, voir [`QuestItem::tag`]) gardés. Écarts : la ligne « %s (%d) » (+0x1c88 du modèle, non
-    /// identifié) n'est pas reprise ; les objectifs d'objets (sortes 3 et 11) sans le compte du sac.
+    /// (`<ITEM::…>`, voir [`QuestItem::tag`]) gardés. Objectifs d'objets : sorte 3 (objet lâché, `DropItemA`, ligne
+    /// omise sans objet) et 11 (`Complete_Item`) en « texte(n/besoin) », n compté dans l'inventaire (FUN_14029cf90,
+    /// grille 1), vert une fois atteint, comme les monstres ; sortes 6 à 10 (FUN_140658570) : objet du monde
+    /// `ObjectItemA` à `E` (`gathers`), compté de même, avec le texte de la ligne de rang sorte − 6 (`+0x1658 + sorte ×
+    /// 0x80`), toujours affichées. Écart : la ligne « %s (%d) » (+0x1c88 du modèle, non identifié) n'est pas reprise.
     /// Ligne de `sysstr.txt`, gardée après la première lecture.
     fn sys(&mut self, assets: &Assets, id: u32) -> String {
         self.sys_cache.entry(id).or_insert_with(|| sysstr(assets, id).unwrap_or_default()).clone()
     }
 
-    fn quest_text(&mut self, assets: &Assets, tid: i32, level: i32, money: i64) -> String {
+    fn quest_text(&mut self, assets: &Assets, tid: i32, level: i32, money: i64, have: impl Fn(i32) -> i32) -> String {
         let progress = self.journal.get(&tid).copied();
         let Some(q) = self.data(assets).quests.get(&tid).cloned() else { return String::new() };
         let texts: HashMap<u32, String> = [442, 443, 441, 10, 5].into_iter().map(|id| (id, self.sys(assets, id))).collect();
@@ -593,6 +596,24 @@ impl NpcGlue {
                     let need = q.monsters.get(i).map_or(0, |m| m.1);
                     let have = progress.map_or(0, |p| if i == 0 { p.monster_a } else { p.monster_b });
                     t.push_str(&format!("{}{line}({have}/{need})\n{WHITE}", state(have >= need)));
+                }
+                3 | 11 => {
+                    let (item, need) = if *kind == 3 { q.drop_item } else { q.complete_item };
+                    if *kind == 3 && item == 0 {
+                        continue;
+                    }
+                    let n = have(item);
+                    t.push_str(&format!("{}{line}({n}/{need})\n{WHITE}", state(n >= need)));
+                }
+                6..=10 => {
+                    let rank = (*kind - 6) as usize;
+                    let (item, need) = q.gathers[rank];
+                    if item == 0 {
+                        continue;
+                    }
+                    let text = q.summary.get(rank).map_or(line.as_str(), |s| s.0.as_str());
+                    let n = have(item);
+                    t.push_str(&format!("{}{text}({n}/{need})\n{WHITE}", state(n >= need)));
                 }
                 _ => t.push_str(&format!("{line}\n")),
             }
@@ -684,6 +705,10 @@ fn tracker_lines(q: &QuestText, p: &QuestProgress, level: i32, money: i64, have:
             2 => (money < q.complete_money).then(|| tracker_clean(line)),
             3 => counted(have(q.drop_item.0), q.drop_item.1),
             11 => counted(have(q.complete_item.0), q.complete_item.1),
+            6..=10 => match q.gathers[(*kind - 6) as usize] {
+                (0, _) => None,
+                (item, need) => counted(have(item), need),
+            },
             4 => counted(p.monster_a, q.monsters.first().map_or(0, |m| m.1)),
             5 => counted(p.monster_b, q.monsters.get(1).map_or(0, |m| m.1)),
             _ => Some(tracker_clean(line)),
@@ -1470,7 +1495,11 @@ impl App {
                 self.npc.reward_choice = None;
             }
             q.3 = match self.npc.selected_quest {
-                Some(t) => self.npc.quest_text(&assets, t, self.hud.stats.level.unwrap_or(0), self.hud.stats.money.unwrap_or(0)),
+                Some(t) => {
+                    let items = &self.items;
+                    let have = |tid: i32| items.values().filter(|i| i.status == Some(STATUS_INVENTORY) && i.template_id == Some(tid)).map(|i| i.count.unwrap_or(1)).sum::<i32>();
+                    self.npc.quest_text(&assets, t, self.hud.stats.level.unwrap_or(0), self.hud.stats.money.unwrap_or(0), have)
+                }
                 None => String::new(),
             };
         }
@@ -1707,13 +1736,18 @@ mod tests {
             complete_level: 10,
             drop_item: (70, 3),
             complete_item: (71, 1),
+            gathers: [(72, 2), (0, 0), (0, 0), (0, 0), (0, 0)],
             ..Default::default()
         };
+        let mut q6 = q.clone();
+        q6.summary.push(("Carnet".into(), 6));
         let p = QuestProgress { tid: 1, monster_a: 2, monster_b: 2, done: false, tracked: true };
         let have = |t: i32| if t == 70 { 1 } else { 1 };
         // Niveau atteint, ours et clé remplis : cachés.
         assert_eq!(tracker_lines(&q, &p, 10, 0, have), vec!["Parler", "Loups(2/5)", "Peaux(1/3)"]);
         assert_eq!(tracker_lines(&q, &p, 9, 0, have)[1], "Niveau 10");
+        // Objet du monde (sorte 6, `ObjectItemA`) : 1 sur 2.
+        assert_eq!(tracker_lines(&q6, &p, 10, 0, have).last().map(String::as_str), Some("Carnet(1/2)"));
     }
 
     /// `client_text` : une table des données du serveur posée seulement dans `ini/` l'emporte sur la copie

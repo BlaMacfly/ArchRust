@@ -41,8 +41,8 @@
 //! range dans le dossier des SavedVariables (`saved-variables/IgnoreList.txt`). Il est réécrit après la fin
 //! de la liste initiale à chaque changement de la liste d'ignorés.
 //!
-//! Écarts : la touche F d'Archonia (`Hotkey=0:33` « Friends ») reste l'attaque d'ArchRust ; la liste d'amis
-//! s'ouvre par le menu Communauté ou `/amis`.
+//! Choix de l'utilisateur (2026-12-07) : la touche F d'Archonia (`Hotkey=0:33` « Friends ») reste l'attaque
+//! d'ArchRust ; la liste d'amis s'ouvre par le menu Communauté ou `/amis`.
 
 use super::App;
 use crate::assets::Assets;

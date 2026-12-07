@@ -22,8 +22,8 @@
 //! système ; ops 1 / 2 : blocage de tous les chuchotements (attache+4, sans texte), demandé par
 //! `/chuchotementsoff` et `/chuchotementson` (aucune commande dans Archonia : envoyeurs sans appelant).
 //!
-//! Écarts : la liste des membres absente ne plante pas (liste vide) ; les raccourcis Z et X d'Archonia
-//! (`Hotkey=0:44`, `0:45`) restent le déplacement d'ArchRust ; `UI_FindFriend` s'ouvre par `/trouver [nom]`
+//! Écarts : la liste des membres absente ne plante pas (liste vide). Choix de l'utilisateur (2026-12-07) : les
+//! raccourcis Z et X d'Archonia (`Hotkey=0:44`, `0:45`) restent le déplacement d'ArchRust ; `UI_FindFriend` s'ouvre par `/trouver [nom]`
 //! (l'appel d'Archonia à `FindUser_Open` n'est pas relevé).
 
 use super::App;

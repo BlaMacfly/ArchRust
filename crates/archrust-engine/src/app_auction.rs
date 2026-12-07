@@ -23,8 +23,8 @@
 //!   (279 aux codes 6 et 14), 452 (280 au code 7), 453 ; vente conclue (op 3, statut 1) : 455.
 //!
 //! Écarts : `AC_BackToParent` n'est relié à aucun contrôle dans l'ini : retour au niveau supérieur par le bouton
-//! « − » de la première ligne ou un clic droit sur la liste ; pas d'échange privé dans ArchRust (refus
-//! `CannotAuctionInPrivateTrade` sans objet) ; les drapeaux de liaison viennent du champ 19 d'AGPMITEM.
+//! « − » de la première ligne ou un clic droit sur la liste ; les drapeaux de liaison viennent du champ 19
+//! d'AGPMITEM. Échange et maison des ventes s'excluent (`CannotAuctionInPrivateTrade`, `board_open` et `app_trade.rs`).
 
 use super::App;
 use crate::assets::Assets;

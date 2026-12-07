@@ -9,7 +9,8 @@
 //! agissent à chaque image selon le temps écoulé. Le bouton caméra de la minicarte
 //! (`Minimap_CameraView_Click`) passe au mode suivant (0 → 1 → 2 → 0).
 //!
-//! **Écart** : à cheval, Archonia vise la monture (FUN_1406a6d90) ; ArchRust garde le cavalier.
+//! **Choix de l'utilisateur** (2026-12-07) : à cheval, Archonia vise la monture (FUN_1406a6d90) ; ArchRust garde le
+//! cavalier.
 //!
 //! **Minicarte** (AgcmUIMinimap) : `MiniMap_ToggleUI` (Maj+M, entrée `MenuBtnMiniMap`) ferme ou ouvre la fenêtre
 //! `MiniMap` ; dans les 21 régions de `Type` à bit `0x200` elle ne s'ouvre pas et se ferme en y entrant

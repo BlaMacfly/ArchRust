@@ -3144,7 +3144,7 @@ impl App {
                 social_glue::panel(ctx, &mut self.social, &mut self.hud, &self.assets, self.net.as_ref());
                 combat_glue::panel(ctx, &mut self.combat, &combat_view, &mut self.hud, &self.assets, self.net.as_ref(), &mut self.ui);
                 // Bouton de l'orbe dans `UI_Resurrection`, confirmations de l'oubli des compétences.
-                consumables_glue::panel(ctx, &mut self.consumables, &self.items, &mut self.hud, &self.assets, self.net.as_ref());
+                consumables_glue::panel(ctx, &mut self.consumables, &self.items, &self.auction.item_flags, &mut self.hud, &self.assets, self.net.as_ref());
                 // Liste des destinations d'un portail, écran de chargement du trajet.
                 portal_glue::panel(ctx, &mut self.portal, &mut self.hud, &self.assets, self.net.as_ref(), &mut self.ui);
                 reconnect_glue::panel(ctx, &mut self.reconnect, &mut self.hud, &self.assets);
