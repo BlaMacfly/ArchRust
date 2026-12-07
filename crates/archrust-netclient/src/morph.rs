@@ -15,7 +15,8 @@
 //! AGPMITEM op 20 (4 CID)                             recharge remise à zéro
 //! ```
 //!
-//! L'op 13 reçue du serveur (rappel 0x35 d'Archonia, abonné inconnu) n'est pas traduite.
+//! L'op 13 reçue du serveur n'est pas traduite : Archonia n'en fait qu'un rafraîchissement de grilles d'interface (rappel
+//! 0x35, voir `app_morph.rs`).
 //!
 //! Les ops 11 et 12 valent pour **n'importe quel personnage**, monstres compris (`FUN_1401698d0` cherche le CID
 //! quel que soit son type ; la Mutation lancée sur un monstre en change le modèle) : aucun filtre ici ni dans

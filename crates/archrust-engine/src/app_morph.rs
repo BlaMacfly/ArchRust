@@ -49,8 +49,12 @@
 //!   ([`private_trade_active`]) ;
 //! * ops 11 / 12 pour tout personnage en vue, monstres compris (le modèle du monstre change).
 //!
-//! Écarts : le rappel 0x35 de l'op 13 reçue et le champ `+0xb38` qui bloque l'op 26 ne sont pas reproduits ; les
-//! actions sociales n'existent pas encore dans ArchRust ; l'infobulle des icônes n'a que le texte 665. Dans
+//! * op 13 reçue et op 26 : ignorées pour un personnage en mode combat (`+0xb38`, `FUN_14017aab0`) ; l'op 13 ne fait
+//!   sinon que reconstruire deux grilles d'interface (rappel 0x35 : `FUN_1406b5300`, `FUN_140665820`), ce qu'ArchRust,
+//!   qui redessine depuis l'état courant, n'a pas à faire. ArchCore refuse l'évolution en combat : l'op 26 n'arrive
+//!   donc jamais dans ce cas, et ArchRust ne la filtre pas (son compte à rebours de combat n'est qu'une estimation).
+//! * actions sociales refusées sous métamorphose, sauf à l'Archlord (`app_social.rs`).
+//! Écarts : l'infobulle des icônes n'a que le texte 665. Dans
 //! `FUN_1401bca10`, le niveau maximal du gabarit d'objet (`+0x1f0`, colonne inconnue) et les règles de région des
 //! montures ne sont pas repris ; le bit GM (0x10) de l'attaquant n'est pas connu du client ; `UI_TargetInfo` montre race et classe d'un joueur
 //! (`FUN_1404fe410` : gabarit d'origine) et ArchRust ne calcule pas la croissance par niveau.
