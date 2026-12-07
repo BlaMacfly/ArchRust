@@ -49,8 +49,8 @@ pub const REPLY_SUBJECT: usize = 46;
 /// Contrôle local d'un objet à joindre (`FUN_1402ece60`, appelé au dépôt par `FUN_14063a230`, refus sans message),
 /// dans l'ordre d'Archonia : 10 objet de la boutique (`Cash` du modèle, `+0x254`), 8 hors de l'inventaire, 7 objet
 /// lié, 5 objet interdit (papiers à lettre, TID 4609 à 4623), 0 accepté.
-/// Archonia juge « lié » sur les drapeaux de l'objet (`+0x218` : 0x1, 0x2, 0x4 ou 0x40000000) ; ArchCore ne les
-/// envoie pas et tient pour liés les objets `BoundType` 1 (liés dès l'obtention) : `bound` reprend cette règle.
+/// Archonia juge « lié » sur les drapeaux de l'objet (`+0x218` : 0x1, 0x2, 0x4 ou 0x40000000) ; ArchCore tient pour
+/// liés les objets `BoundType` 1 (liés dès l'obtention, champ 19 = 0x9) : `bound` reprend cette règle du modèle.
 pub fn attachment_check(tid: i32, status: Option<i8>, bound: bool, cash: bool) -> i32 {
     if cash {
         10

@@ -725,6 +725,14 @@ fn create_window(ctx: &egui::Context, glue: &mut AuctionGlue, items: &HashMap<i3
 impl App {
     /// Paquet AgpmAuction (rappels d'Archonia : le CID doit être celui du joueur).
     pub(super) fn on_auction_event(&mut self, ev: AuctionEvent) {
+        // Verrou (bit 0x2000) : Archonia le lit dans le champ 19 des ops 0 et 2 comme l'op 36 (`app_petbag.rs`).
+        if let AuctionEvent::ItemFlags { iid, flags } = ev {
+            if flags as i32 & archrust_netclient::pet_bag::STATUS_FLAG_LOCKED != 0 {
+                self.petbag.locked.insert(iid);
+            } else {
+                self.petbag.locked.remove(&iid);
+            }
+        }
         let assets = self.assets.clone();
         let me = self.player.as_ref().map_or(0, |p| p.cid);
         let pos = self.player.as_ref().map(|p| p.position);

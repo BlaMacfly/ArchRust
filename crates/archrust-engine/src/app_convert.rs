@@ -1064,6 +1064,9 @@ impl App {
         for iid in &self.petbag.locked {
             sig = sig.wrapping_add((*iid as u64).wrapping_mul(0x5851_f42d_4c95_7f2d));
         }
+        for (iid, flags) in &self.auction.item_flags {
+            sig = sig.wrapping_add((*iid as u64 ^ (*flags as u64) << 32).wrapping_mul(0x2545_f491_4f6c_dd1d));
+        }
         let who = Wearer::of(&assets, self.player.as_ref().map(|p| p.tid).unwrap_or(0), self.hud.stats.level.unwrap_or(1) as i64);
         sig = sig.wrapping_add(((who.level as u64) << 8 | (who.race as u64) << 4 | who.class as u64).wrapping_mul(0x1000_0000_01b3));
         if sig != self.convert.tips_for {
@@ -1072,6 +1075,16 @@ impl App {
             // Libellés de sysstr.txt : « Required Level », « Level », « Race », « Class ».
             let labels = [378, 262, 379, 380].map(|id| super::npc_glue::sysstr(&assets, id).unwrap_or_default());
             self.hud.item_tips = items.iter().map(|i| (i.id, self.convert.tooltip(&assets, i, who, &labels))).collect();
+            // Liaison (AGPMITEM champ 19, Archonia 0x140547400) : 0x8 « Item_Bound_On_Owner » d'abord (`FUN_1401c29f0`),
+            // sinon le premier de 0x1, 0x2, 0x4 (`FUN_1401c27b0`), en couleur `ITEM_TOOLTIP_COLOR_BOUND_TYPE`.
+            let bound_color = self.convert.data(&assets).color("ITEM_TOOLTIP_COLOR_BOUND_TYPE");
+            for (iid, flags) in &self.auction.item_flags {
+                let Some(key) = bound_key(*flags).filter(|_| self.hud.item_tips.contains_key(iid)) else { continue };
+                let text = crate::hud::ui_message(&mut self.hud, &assets, key);
+                if let Some(lines) = self.hud.item_tips.get_mut(iid) {
+                    lines.push((text, bound_color));
+                }
+            }
             // Objet verrouillé (bit 0x2000, Archonia 0x1405474c0) : « Item_Locked_Type ».
             let locked = crate::hud::ui_message(&mut self.hud, &assets, "Item_Locked_Type");
             for iid in &self.petbag.locked {
@@ -1092,6 +1105,22 @@ impl App {
                 self.convert.confirm = None;
             }
         }
+    }
+}
+
+/// Texte d'uimessage de la liaison d'un objet d'après ses drapeaux d'état (`AgpdItem+0x218`) : lié au propriétaire
+/// (0x8) d'abord, puis lié à l'obtention (0x1), à l'équipement (0x2) ou à l'usage (0x4).
+pub(super) fn bound_key(flags: u32) -> Option<&'static str> {
+    if flags & 0x8 != 0 {
+        Some("Item_Bound_On_Owner")
+    } else if flags & 0x1 != 0 {
+        Some("Item_Bind_On_Acquire")
+    } else if flags & 0x2 != 0 {
+        Some("Item_Bind_On_Equip")
+    } else if flags & 0x4 != 0 {
+        Some("Item_Bind_On_Use")
+    } else {
+        None
     }
 }
 
@@ -1215,6 +1244,15 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn texte_de_liaison() {
+        assert_eq!(bound_key(0x9), Some("Item_Bound_On_Owner"), "lié au propriétaire d'abord");
+        assert_eq!(bound_key(0x1 | 0x2000), Some("Item_Bind_On_Acquire"));
+        assert_eq!(bound_key(0x2), Some("Item_Bind_On_Equip"));
+        assert_eq!(bound_key(0x4), Some("Item_Bind_On_Use"));
+        assert_eq!(bound_key(0x2000), None);
+    }
 
     #[test]
     fn messages_des_pierres() {
