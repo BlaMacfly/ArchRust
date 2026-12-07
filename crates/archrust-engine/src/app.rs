@@ -1370,6 +1370,8 @@ impl App {
                         .position(|ch| ch.name.eq_ignore_ascii_case(self.ui.character.trim()))
                         .or(if c.is_empty() { None } else { Some(0) });
                     self.ui.characters = c;
+                    self.ui.compen_choice = None;
+                    self.ui.compen_ask = None;
                     if self.choosing_character {
                         self.phase = Phase::CharacterSelect;
                         self.ui.status.clear();
@@ -1439,7 +1441,18 @@ impl App {
                         _ => "This character name is not allowed. Please choose another name".to_string(),
                     });
                 }
-                NetEvent::World(ev) => self.on_world_event(ev),
+                NetEvent::Compensation(c) => self.ui.compensation = c,
+                NetEvent::World(ev) => {
+                    // Arrivée en jeu du personnage retenu : « LoginCompenItemPaid » par objet (`FUN_1405a6d40`).
+                    if let Some(items) = self.ui.compen_paid.take() {
+                        let text = crate::hud::ui_message(&mut self.hud, &self.assets, "LoginCompenItemPaid");
+                        for (tid, count) in items {
+                            let name = crate::scene::item_name_for_tid(&self.assets, tid).unwrap_or_else(|| tid.to_string());
+                            self.ui.push_chat(text.replacen("%d", &count.to_string(), 1).replacen("%s", &name, 1));
+                        }
+                    }
+                    self.on_world_event(ev)
+                }
             }
         }
     }
@@ -2047,6 +2060,10 @@ impl App {
                 }
             }
             if let Some(name) = actions.enter_character.clone() {
+                // Compensation retenue pour ce personnage : objets annoncés à son arrivée en jeu.
+                if self.ui.compen_choice.as_deref() == Some(name.as_str()) {
+                    self.ui.compen_paid = self.ui.compensation.as_ref().map(|c| c.items.clone());
+                }
                 let choice = LoginCommand::Enter(name.clone());
                 self.ui.character = name.clone();
                 if self.ui.remember {
@@ -2937,8 +2954,16 @@ impl App {
                         .collect();
                     let mut requests = Vec::new();
                     let status = self.ui.status.clone();
-                    crate::hud::draw_char_select(ctx, &mut self.hud, &self.assets, &slots, self.ui.selected_character, busy, &status, self.ui.delete_confirm.is_some(), &mut requests);
                     let chosen = self.ui.selected_character.and_then(|i| self.ui.characters.get(i)).map(|c| c.name.clone());
+                    // Bouton de compensation sous le personnage sélectionné (`FUN_1405aa820`).
+                    let compen = match (&self.ui.compensation, self.ui.selected_character, chosen.as_deref()) {
+                        (Some(c), Some(slot), Some(name)) if c.allows(name) && self.ui.compen_choice.as_deref().is_none_or(|x| x == name) => {
+                            let key = if self.ui.compen_choice.as_deref() == Some(name) { "LoginCompenCapCancel" } else { "LoginCompenCapPay" };
+                            Some(crate::hud::CompenButton { slot, caption: crate::hud::ui_message(&mut self.hud, &self.assets, key) })
+                        }
+                        _ => None,
+                    };
+                    crate::hud::draw_char_select(ctx, &mut self.hud, &self.assets, &slots, self.ui.selected_character, busy, &status, self.ui.delete_confirm.is_some(), compen.as_ref(), &mut requests);
                     for r in requests {
                         match r {
                             crate::hud::SelectUi::Select(i) => self.ui.selected_character = Some(i),
@@ -2952,6 +2977,26 @@ impl App {
                                     actions.delete_character = self.ui.delete_confirm.clone();
                                 }
                                 self.ui.delete_confirm = None;
+                            }
+                            crate::hud::SelectUi::Compen => {
+                                if let Some(name) = chosen.clone() {
+                                    let select = self.ui.compen_choice.as_deref() != Some(name.as_str());
+                                    self.ui.compen_ask = Some((name, select));
+                                }
+                            }
+                        }
+                    }
+                    // `LoginCompenConfirm` / `LoginCompenCancel` (nom du personnage), puis op 18 ou 19.
+                    if let Some((name, select)) = self.ui.compen_ask.clone() {
+                        let key = if select { "LoginCompenConfirm" } else { "LoginCompenCancel" };
+                        let text = crate::hud::ui_message(&mut self.hud, &self.assets, key).replacen("%s", &name, 1);
+                        if let Some(yes) = crate::hud::confirm_box(ctx, &mut self.hud, &self.assets, ("compen", &name), &text) {
+                            self.ui.compen_ask = None;
+                            if yes {
+                                self.ui.compen_choice = select.then(|| name.clone());
+                                if let Some(net) = &self.net {
+                                    net.choose(LoginCommand::Compensation { name, select });
+                                }
                             }
                         }
                     }

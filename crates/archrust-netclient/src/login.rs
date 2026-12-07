@@ -11,6 +11,9 @@
 //! LOGIN  op 10 → personnages de base de l'écran de création, puis LOGIN op 10
 //! LOGIN  op 11 (mini CHAR_INFO : TID, nom, cheveux, visage) → op 11, CHARACTER, op 12 (CID champ 6)
 //! LOGIN  op 8  (mini CHAR_INFO : nom) → CHAR_MANAGER op 11 (clé d'auth champ 6), LOGIN op 8 (adresse champ 9)
+//! LOGIN  op 17 (S → C, avant l'op 7) : compensation du compte (mini COMPEN_INFO au champ 8, `FUN_14072ba00`)
+//! LOGIN  op 18 / 19 (compte champ 2, monde champ 7, mini CHAR_INFO : nom) : personnage retenu, choix annulé
+//!        (`FUN_14072cb50`)
 //! ```
 
 use crate::connection::{Connection, Incoming, NetError};
@@ -45,6 +48,46 @@ pub struct CharacterSummary {
     pub guild: Option<String>,
 }
 
+/// Compensation offerte au compte (`FUN_1405a32a0` d'Archonia) : objets que le joueur attribue à l'un de ses
+/// personnages à l'écran de sélection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Compensation {
+    pub id: i32,
+    /// 3 ou 4 : réservée au personnage `character` (`FUN_1405aa820`).
+    pub kind: i32,
+    pub character: String,
+    /// Objets (TID, quantité), 10 au plus (`FUN_1402b2f30` : « TID:quantité » séparés par des virgules).
+    pub items: Vec<(i32, i64)>,
+    pub description: String,
+}
+
+impl Compensation {
+    pub fn allows(&self, name: &str) -> bool {
+        !matches!(self.kind, 3 | 4) || self.character == name
+    }
+}
+
+/// « TID:quantité,… » lu comme Archonia (10 entrées au plus, entrées illisibles écartées).
+pub fn compensation_items(text: &str) -> Vec<(i32, i64)> {
+    text.split(',')
+        .filter_map(|e| {
+            let (t, n) = e.trim().split_once(':')?;
+            Some((t.trim().parse().ok()?, n.trim().parse().ok()?))
+        })
+        .take(10)
+        .collect()
+}
+
+/// Op 17 : compensation lue dans le mini du champ 8 ; `None` sans identifiant.
+pub fn compensation(p: &Incoming) -> Option<Compensation> {
+    let (_, v) = decode_mini(mini::LOGIN_COMPEN_INFO, p.get(8).and_then(Value::as_bytes)?).ok()?;
+    let int = |i: usize| v.get(i).cloned().flatten().and_then(|x| x.as_i64()).unwrap_or(0) as i32;
+    let txt = |i: usize| v.get(i).cloned().flatten().and_then(|x| x.as_text()).unwrap_or_default();
+    let description = v.get(4).cloned().flatten().and_then(|x| x.as_bytes().map(|b| encoding_rs::WINDOWS_1252.decode(b).0.trim_end_matches('\0').to_string())).unwrap_or_default();
+    let id = int(0);
+    (id != 0).then(|| Compensation { id, kind: int(1), character: txt(2), items: compensation_items(&txt(3)), description })
+}
+
 /// Billet d'entrée remis par le serveur de connexion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorldTicket {
@@ -62,6 +105,8 @@ pub struct LoginClient {
     pub worlds: Vec<WorldInfo>,
     pub hash_key: String,
     pub names: Vec<String>,
+    /// Compensation annoncée avec la dernière liste des personnages (op 17).
+    pub compensation: Option<Compensation>,
 }
 
 fn text(v: Option<&Value>) -> String {
@@ -168,6 +213,7 @@ impl LoginClient {
             worlds,
             hash_key,
             names: Vec::new(),
+            compensation: None,
         })
     }
 
@@ -238,6 +284,7 @@ impl LoginClient {
             )
             .await?;
         let mut chars = Vec::new();
+        self.compensation = None;
         loop {
             let p = self
                 .conn
@@ -245,8 +292,13 @@ impl LoginClient {
                     p.packet_type == packet_type::CHARACTER
                         || p.is(packet_type::GUILD, Some(crate::guild::op::CHAR_DATA as i64))
                         || p.is(packet_type::LOGIN, Some(login_op::CHAR_LIST_FINISH as i64))
+                        || p.is(packet_type::LOGIN, Some(login_op::COMPEN_INFO as i64))
                 })
                 .await?;
+            if p.is(packet_type::LOGIN, Some(login_op::COMPEN_INFO as i64)) {
+                self.compensation = compensation(&p);
+                continue;
+            }
             if p.packet_type == packet_type::LOGIN {
                 break;
             }
@@ -295,6 +347,16 @@ impl LoginClient {
             }
         }
         Ok(bases)
+    }
+
+    /// Personnage retenu pour la compensation (op 18) ou choix annulé (op 19), sans réponse du serveur.
+    pub async fn choose_compensation(&mut self, account: &str, world: &str, name: &str, select: bool) -> Result<(), NetError> {
+        let info = build_mini(mini::LOGIN_CHAR_INFO, &sparse(mini::LOGIN_CHAR_INFO, &[(1, Value::str(name))]))?;
+        let op = if select { login_op::COMPEN_SELECT } else { login_op::COMPEN_CANCEL };
+        self.conn
+            .send(main::LOGIN, &sparse(main::LOGIN, &[(0, Value::I8(op)), (2, Value::str(account)), (7, Value::str(world)), (8, Value::Packet(info))]))
+            .await?;
+        Ok(())
     }
 
     /// Supprime un personnage du compte (op 13, nom dans le mini-paquet) ; attend la réponse op 13.
@@ -472,7 +534,7 @@ impl LoginClient {
         if hash_key.is_empty() {
             return Err(NetError::Server("clé de hachage vide".into()));
         }
-        let mut login = Self { conn, worlds: Vec::new(), hash_key, names: Vec::new() };
+        let mut login = Self { conn, worlds: Vec::new(), hash_key, names: Vec::new(), compensation: None };
         login.authenticate(account, password).await?;
         login
             .conn
@@ -510,5 +572,20 @@ mod tests {
         let raw = build_packet(main::GUILD, &values).unwrap();
         let p = Incoming { packet_type: main::GUILD.id, packet: Some(decode_packet(main::GUILD, &raw).unwrap()), raw };
         assert_eq!(guild_char_data(&p), Some(("Alice".to_string(), "Lames".to_string())));
+    }
+
+    /// Op 17 (`FUN_14072ba00`) : mini COMPEN_INFO au champ 8 ; liste « TID:quantité » (`FUN_1402b2f30`).
+    #[test]
+    fn compensation_de_la_selection() {
+        use archrust_protocol::packet::{build_packet, decode_packet};
+        assert_eq!(compensation_items("190:5, 191:1,x,193:2"), vec![(190, 5), (191, 1), (193, 2)]);
+        let s = mini::LOGIN_COMPEN_INFO;
+        let info = Value::Packet(build_mini(s, &sparse(s, &[(0, Value::I32(7)), (1, Value::I32(3)), (2, Value::str("Alice")), (3, Value::str("190:2")), (4, Value::Block(b"Merci".to_vec()))])).unwrap());
+        let values = sparse(main::LOGIN, &[(0, Value::I8(login_op::COMPEN_INFO)), (2, Value::str("compte")), (8, info)]);
+        let raw = build_packet(main::LOGIN, &values).unwrap();
+        let p = Incoming { packet_type: main::LOGIN.id, packet: Some(decode_packet(main::LOGIN, &raw).unwrap()), raw };
+        let c = compensation(&p).expect("compensation");
+        assert_eq!((c.id, c.kind, c.character.as_str(), c.items.clone(), c.description.as_str()), (7, 3, "Alice", vec![(190, 2)], "Merci"));
+        assert!(c.allows("Alice") && !c.allows("Bob"));
     }
 }

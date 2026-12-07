@@ -26,6 +26,12 @@ pub struct UiState {
     pub creation: Option<CreationUi>,
     /// Personnage dont la suppression attend confirmation.
     pub delete_confirm: Option<String>,
+    /// Compensation du compte (op 17), personnage retenu pour elle (op 18), demande à confirmer (nom, retenir),
+    /// objets annoncés à l'arrivée en jeu du personnage retenu.
+    pub compensation: Option<archrust_netclient::login::Compensation>,
+    pub compen_choice: Option<String>,
+    pub compen_ask: Option<(String, bool)>,
+    pub compen_paid: Option<Vec<(i32, i64)>>,
     pub create_if_missing: bool,
     /// Case « Enregistrer le compte » (identifiant, mot de passe et personnage chiffrés, voir `account`).
     pub remember: bool,
@@ -127,6 +133,10 @@ impl Default for UiState {
             selected_character: None,
             creation: None,
             delete_confirm: None,
+            compensation: None,
+            compen_choice: None,
+            compen_ask: None,
+            compen_paid: None,
             create_if_missing: true,
             remember: false,
             status: String::new(),

@@ -53,6 +53,8 @@ pub enum LoginCommand {
     },
     /// Supprimer un personnage du compte.
     Delete(String),
+    /// Retenir ce personnage pour la compensation du compte, ou annuler ce choix (`LG_CompenClick`).
+    Compensation { name: String, select: bool },
 }
 
 /// Événements de la liaison vers le moteur.
@@ -65,6 +67,8 @@ pub enum NetEvent {
     /// Compte refusé par le serveur : la liaison s'arrête.
     AuthRefused(String),
     Characters(Vec<CharacterSummary>),
+    /// Compensation du compte annoncée avec la liste des personnages (op 17), ou aucune.
+    Compensation(Option<archrust_netclient::login::Compensation>),
     /// Modèles de base de l'écran de création.
     CreationTemplates(Vec<CharacterSummary>),
     CharacterCreated(CharacterSummary),
@@ -153,6 +157,7 @@ async fn session(
     login.select_world(&world).await?;
     let chars = login.list_characters().await?;
     let _ = ev.send(NetEvent::Characters(chars));
+    let _ = ev.send(NetEvent::Compensation(login.compensation.clone()));
     let mut cmd_rx = cmd_rx;
     // Entrée directe (`--connect …/Nom`) la première fois seulement : après un retour à la sélection des
     // personnages, le choix se fait à l'écran.
@@ -202,6 +207,9 @@ async fn session(
                         login.delete_character(&name).await?;
                         let _ = ev.send(NetEvent::CharacterDeleted(name));
                     }
+                    LoginCommand::Compensation { name, select } => {
+                        login.choose_compensation(&creds.user, &world, &name, select).await?;
+                    }
                 }
             },
         };
@@ -250,5 +258,6 @@ async fn session(
         .await?;
         login = again;
         let _ = ev.send(NetEvent::Characters(chars));
+        let _ = ev.send(NetEvent::Compensation(login.compensation.clone()));
     }
 }

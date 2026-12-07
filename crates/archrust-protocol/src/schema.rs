@@ -1109,6 +1109,11 @@ pub mod login_op {
     pub const CREATE_CHAR_FINISH: i8 = 12;
     pub const DELETE_CHAR: i8 = 13;
     pub const LOGIN_RESULT: i8 = 15;
+    /// Compensation du compte (champ 8 : mini `LOGIN_COMPEN_INFO`).
+    pub const COMPEN_INFO: i8 = 17;
+    /// Personnage retenu pour la compensation (op 18) ou choix annulé (op 19), mini `LOGIN_CHAR_INFO` au champ 8.
+    pub const COMPEN_SELECT: i8 = 18;
+    pub const COMPEN_CANCEL: i8 = 19;
 }
 
 pub mod login_result {

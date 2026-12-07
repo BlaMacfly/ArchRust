@@ -16,7 +16,9 @@
 //! - **Créer / Supprimer** : en bas à droite, sur `LG_2Button_Base.png`.
 //! - **« Jouer »** (`LoginConnect`) : bouton `CONTROL_8352` sur `LB_XXLargeButton_Base.png`.
 //!
-//! Écart : les boutons de compensation (`CTL_BTN_COMPEN*`) ne sont pas affichés, ArchCore n'envoyant pas ces données.
+//! - **Compensation** (`CTL_BTN_COMPEN01…03`, sous chaque cadre) : un seul bouton, sous le personnage sélectionné s'il peut
+//!   recevoir la compensation du compte (`FUN_1405aa820`) ; libellé `LoginCompenCapPay` ou `LoginCompenCapCancel`
+//!   (`FUN_1405a3640`) ; clic : `SelectUi::Compen` (confirmation et envoi dans `app.rs`, `FUN_1405a8dd0`).
 
 use super::dialogs_ui::ui_message;
 use super::npc_ui::{button, window};
@@ -33,6 +35,15 @@ pub enum SelectUi {
     Quit,
     /// Réponse à la confirmation de suppression.
     ConfirmDelete(bool),
+    /// Bouton de compensation du personnage sélectionné.
+    Compen,
+}
+
+/// Bouton de compensation à montrer : cadre (0 centre) et libellé.
+#[derive(Debug, Clone)]
+pub struct CompenButton {
+    pub slot: usize,
+    pub caption: String,
 }
 
 /// Personnage d'un emplacement.
@@ -100,6 +111,7 @@ pub fn draw_char_select(
     // État de la connexion tenu par ArchRust : pas affiché, Archonia n'a pas de ligne d'état ici.
     _status: &str,
     delete_confirm: bool,
+    compen: Option<&CompenButton>,
     out: &mut Vec<SelectUi>,
 ) {
     let Some(w) = window(hud, assets, "UI_LG_CHARSELECT") else { return };
@@ -144,6 +156,12 @@ pub fn draw_char_select(
                         };
                         if button(ctx, ui, hud, assets, &painter, r, c, label, font, enabled, ("char-select", &c.name)).clicked() {
                             out.push(req);
+                        }
+                    }
+                    name if name.starts_with("CTL_BTN_COMPEN") => {
+                        let Some(b) = compen.filter(|b| name == format!("CTL_BTN_COMPEN0{}", b.slot + 1)) else { continue };
+                        if button(ctx, ui, hud, assets, &painter, r, c, &b.caption, font, !busy, ("char-select", &c.name)).clicked() {
+                            out.push(SelectUi::Compen);
                         }
                     }
                     _ => {}

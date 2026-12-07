@@ -176,7 +176,7 @@ pub use social_ui::{draw_shrine_buy_confirm, draw_social_action, ShrineBuyUi, Sh
 mod petbag_ui;
 pub use petbag_ui::{draw_cash_inventory, draw_expanded_inventory, draw_item_lock, draw_sub_inventory, CashInvenView, CashLine, ExpandedView, PetBagUi, SubInvenView, CASH_ROWS};
 pub use options_ui::{draw_options, OptionsEdit, OptionsOut};
-pub use login_ui::{draw_char_create, draw_char_select, CharSlotView, CreateUi, SelectUi};
+pub use login_ui::{draw_char_create, draw_char_select, CharSlotView, CompenButton, CreateUi, SelectUi};
 pub use menu_ui::{draw_main_menu, main_menu_open, toggle_options_menu, MenuUi};
 pub use party_ui::{draw_party, party_face, PartyFrame, PartyFrames, PartyUi, PartyUiState};
 pub use dialogs_ui::{info_box, confirm_box, draw_bank_money, draw_buy_count, draw_dialog, draw_drop_money, draw_split, ui_message, DialogOut};
