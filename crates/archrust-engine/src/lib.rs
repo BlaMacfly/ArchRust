@@ -16,6 +16,7 @@
 //! * [`shadow`], [`shadow_render`] : ombres projetées des objets du décor sur le sol (AgcmShadow2).
 //! * [`options`] : options du client persistées (`saved-variables/options.toml`).
 //! * [`ui`] : interface egui (connexion, discussion, console) et rendu des frames Lua.
+//! * [`fonts`] : polices d'egui, police des noms et secours chinois, japonais et coréen.
 //! * [`app`] : boucle winit, états (connexion → personnages → monde).
 
 pub mod account;
@@ -29,6 +30,7 @@ pub mod camera;
 pub mod catalog;
 pub mod chat_links;
 pub mod decor;
+pub mod fonts;
 pub mod gltf_model;
 pub mod grass;
 pub mod hud;

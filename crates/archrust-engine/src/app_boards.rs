@@ -14,14 +14,11 @@ use archrust_netclient::world::ActionFactorPoints;
 use egui::{Color32, FontFamily, FontId, Pos2, Rect};
 use glam::Vec3;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 use std::time::Instant;
 
 /// Échelle des panneaux. Archonia prend le maximum de 1 et d'un facteur du moteur (`+0x82c` de
 /// l'objet global `0x140f8a1c0`) qui n'a pas été identifié : ArchRust garde 1 (écart).
 const SCALE: f32 = 1.0;
-/// Famille egui de la police des noms (police n° 0 d'AgcmFont).
-const ID_FAMILY: &str = "archonia-id";
 /// Fond du nom d'un membre du groupe quand l'option « Détails du groupe » est cochée
 /// (`board+0x464` = 1), couleur de police `0xAABBGGRR`.
 const PARTY_FRAME: u32 = 0xBF8B_3F3F;
@@ -36,8 +33,6 @@ pub struct BoardsGlue {
     templates: HashMap<i32, (f32, f32)>,
     /// TID des PNJ placés (`ini/npc.ini`), chargés au premier besoin.
     npcs: Option<HashSet<i32>>,
-    /// Police « Georgia » du système (`None` pas encore cherchée, `Some(None)` absente).
-    font: Option<Option<Arc<Vec<u8>>>>,
     rng: u32,
     /// Nom caché par le décor ou le terrain, par CID, et instant du dernier test (voir
     /// `App::boards_occluded`).
@@ -311,30 +306,14 @@ impl App {
 }
 
 /// Famille de la police des noms : « Georgia » du système (Archonia la demande à Windows par son
-/// nom), sinon la police par défaut d'egui (écart).
-fn id_family(ctx: &egui::Context, glue: &mut BoardsGlue) -> FontFamily {
-    let font = glue.font.get_or_insert_with(|| {
-        let dir = std::env::var_os("WINDIR").map(std::path::PathBuf::from).unwrap_or_else(|| "C:\\Windows".into());
-        match std::fs::read(dir.join("Fonts").join("georgia.ttf")) {
-            Ok(bytes) => Some(Arc::new(bytes)),
-            Err(e) => {
-                log::warn!("panneaux : police {} introuvable ({e}), police par défaut", boards::ID_FONT);
-                None
-            }
-        }
-    });
-    let Some(bytes) = font else { return FontFamily::Proportional };
-    let family = FontFamily::Name(ID_FAMILY.into());
+/// nom) suivie des secours CJK (voir `fonts.rs`), sinon la police par défaut d'egui (écart).
+fn id_family(ctx: &egui::Context) -> FontFamily {
+    let family = FontFamily::Name(crate::fonts::ID_FAMILY.into());
     if ctx.fonts(|f| f.families().contains(&family)) {
-        return family;
+        family
+    } else {
+        FontFamily::Proportional
     }
-    // Ajoutée (pour l'image suivante) dès qu'elle manque : `set_fonts` (polices des AddOns) remplace tout.
-    ctx.add_font(egui::epaint::text::FontInsert::new(
-        ID_FAMILY,
-        egui::FontData::from_owned(bytes.as_ref().clone()),
-        vec![egui::epaint::text::InsertFontFamily { family: family.clone(), priority: egui::epaint::text::FontPriority::Highest }],
-    ));
-    FontFamily::Proportional
 }
 
 fn paint_quads(painter: &egui::Painter, tex: egui::TextureId, quads: &[Quad]) {
@@ -350,9 +329,9 @@ fn paint_quads(painter: &egui::Painter, tex: egui::TextureId, quads: &[Quad]) {
 }
 
 /// Dessin egui, sous les fenêtres du HUD : noms et guildes, chiffres, mentions.
-pub fn panel(ctx: &egui::Context, glue: &mut BoardsGlue, view: &BoardsView, hud: &mut HudState, assets: &Assets) {
+pub fn panel(ctx: &egui::Context, view: &BoardsView, hud: &mut HudState, assets: &Assets) {
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new("archrust-boards")));
-    let font = FontId::new(boards::ID_FONT_SIZE * SCALE, id_family(ctx, glue));
+    let font = FontId::new(boards::ID_FONT_SIZE * SCALE, id_family(ctx));
     let shadow = Color32::from_black_alpha(boards::SHADOW_ALPHA);
     for line in &view.ids {
         let name = painter.layout_no_wrap(line.name.clone(), font.clone(), boards::font_color(line.color));

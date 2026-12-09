@@ -22,6 +22,7 @@ pollster = { workspace = true }
 image = { workspace = true, features = ["jpeg", "tga", "tiff"] }
 tokio = { workspace = true }
 egui = "0.31"
+ab_glyph = "0.2"
 egui-wgpu = { version = "0.31", features = ["winit"] }
 egui-winit = { version = "0.31", default-features = false }
 serde = { workspace = true }

@@ -740,6 +740,8 @@ impl App {
         let window = Arc::new(event_loop.create_window(attrs)?);
         let mut renderer = Renderer::new(window.clone())?;
         let egui_ctx = egui::Context::default();
+        // Chinois, japonais et coréen : polices de secours après celles d'egui (voir `fonts.rs`).
+        crate::fonts::install(&egui_ctx, &self.assets);
         let egui_state = egui_winit::State::new(
             egui_ctx.clone(),
             egui::ViewportId::ROOT,
@@ -3025,7 +3027,7 @@ impl App {
                     },
                 };
                 // Panneaux d'Archonia au-dessus des personnages, sous le HUD.
-                boards_glue::panel(ctx, &mut self.boards, &boards_view, &mut self.hud, &self.assets);
+                boards_glue::panel(ctx, &boards_view, &mut self.hud, &self.assets);
                 balloon_glue::panel(ctx, &balloon_view, &mut self.hud, &self.assets);
                 crate::hud::draw(ctx, &mut self.hud, &self.assets, &hud_scene);
                 // Les panneaux natifs sont des frames pilotables par les AddOns

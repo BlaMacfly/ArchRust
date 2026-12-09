@@ -99,17 +99,39 @@ pub enum PackAction {
 
 /// Langues proposées dans les Options : versions officielles d'ArchLord (Corée 2005, Codemasters
 /// 2006, NHN Japan 2007, Shanda 2006) et client multilingue Webzen de 2010 (allemand, français,
-/// espagnol, portugais). Code BCP 47 et libellé ; voir la page « Traduction » du wiki d'ArchCore.
+/// espagnol, portugais). Code BCP 47 et nom de la langue dans cette langue, pour que chaque joueur
+/// reconnaisse la sienne quelle que soit la langue du client (polices CJK : `fonts.rs`) ; voir la
+/// page « Traduction » du wiki d'ArchCore.
 pub const LANGUAGES: &[(&str, &str)] = &[
     ("en", "English"),
     ("fr", "Français"),
     ("de", "Deutsch"),
     ("es", "Español"),
     ("pt-BR", "Português (Brasil)"),
-    ("ko", "Coréen"),
-    ("ja", "Japonais"),
-    ("zh-CN", "Chinois simplifié"),
+    ("ko", "한국어"),
+    ("ja", "日本語"),
+    ("zh-CN", "简体中文"),
 ];
+
+/// Titre du choix de la langue, dans toutes les langues proposées : le joueur le trouve même si le
+/// client est dans une langue qu'il ne lit pas.
+pub const LANGUAGE_HEADING: &str = "Langue · Language · Sprache · Idioma · 언어 · 言語 · 语言";
+
+/// Rappel, dans la langue choisie, que les textes du client changent au prochain démarrage (ceux
+/// du serveur changent aussitôt).
+pub fn language_restart_hint(code: Option<&str>) -> &'static str {
+    match code.map(|c| c.to_ascii_lowercase()).as_deref() {
+        Some("en") => "Restart the client to apply the new language",
+        Some("fr") => "Redémarrez le client pour appliquer la nouvelle langue",
+        Some("de") => "Starten Sie den Client neu, um die neue Sprache zu übernehmen",
+        Some("es") => "Reinicie el cliente para aplicar el nuevo idioma",
+        Some("pt-br") => "Reinicie o cliente para aplicar o novo idioma",
+        Some("ko") => "새 언어를 적용하려면 클라이언트를 다시 시작하세요",
+        Some("ja") => "新しい言語を反映するにはクライアントを再起動してください",
+        Some("zh-cn") => "重新启动客户端后即可使用新语言",
+        _ => "Redémarrez le client · Restart the client",
+    }
+}
 
 /// Libellé d'un code de langue (le code lui-même s'il n'est pas dans la liste).
 pub fn language_label(code: &str) -> String {
@@ -263,7 +285,7 @@ pub fn options_panel(
                 ui.small(format!("Région : {name} ({id})"));
             }
             ui.add_space(8.0);
-            ui.heading("Langue");
+            ui.heading(LANGUAGE_HEADING);
             let selected_label = match language.as_deref() {
                 None => "Automatique".to_string(),
                 Some(code) => language_label(code),

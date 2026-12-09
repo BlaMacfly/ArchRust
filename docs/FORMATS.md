@@ -1060,7 +1060,9 @@ n'est **jamais dessiné** : le passage de niveau n'a pas de mention.
 - « Georgia » est lue dans `%WINDIR%\Fonts\georgia.ttf` et rendue par egui ; sa taille 11 est
   prise comme taille egui. Archonia charge Georgia Bold depuis `af1.grp` et demande une hauteur
   de 11 pixels à FreeType ; l'équivalence des métriques et du rendu reste à vérifier.
-  Sans le fichier système, ArchRust emploie la police par défaut d'egui ;
+  Sans le fichier système, ArchRust emploie la police par défaut d'egui. Les caractères absents
+  de Georgia (chinois, japonais, coréen) passent aux polices d'egui puis aux polices de secours
+  de `fonts.rs` (`af2.grp`, Malgun Gothic) ;
 - non gérés, faute de données d'ArchCore : couleurs de hors-la-loi et de premier attaquant,
   relations (guerre de races, champs de bataille, combats de guildes), guildes alliées,
   titres, marques `TAG_*`, emblèmes, charisme, monture ;
@@ -2592,7 +2594,9 @@ de l'exécutable.
   (585 glyphes, 18 tables) et FZCuYuan-M03 (22 024 glyphes, 14 tables). Les tables
   restent dans les bornes des fichiers. Le chargement d'`af1.grp` par le FreeType
   embarqué et sa sélection comme Georgia Bold nominale à 11 pixels sont établis ;
-  le rôle de chaque autre police n'est pas recensé exhaustivement.
+  le rôle de chaque autre police n'est pas recensé exhaustivement. ArchRust se sert
+  d'`af2.grp` comme police de secours du chinois et du japonais (jeu GBK : han, kana ; pas de
+  hangeul, pris dans Malgun Gothic de Windows), voir `crates/archrust-engine/src/fonts.rs`.
 * `.syj` est déjà décrit dans les réglages de discussion : fichier par défaut chiffré
   avec la dérivation INI habituelle, fichier de personnage examiné en clair. Les choix
   de géométrie des fenêtres d'ArchRust sont un écart d'implémentation distinct.

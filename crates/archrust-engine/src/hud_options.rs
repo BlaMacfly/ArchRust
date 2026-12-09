@@ -776,7 +776,8 @@ fn slider(ctx: &egui::Context, ui: &mut egui::Ui, hud: &mut HudState, assets: &A
 /// Lignes de l'onglet Avancé : langue, packs graphismes et sons, puis AddOns.
 fn advanced_rows(edit: &OptionsEdit) -> Vec<AdvRow> {
     use archrust_patch::Category;
-    let mut rows = vec![AdvRow::Category("Langue du jeu (textes du client au prochain démarrage)".into())];
+    // Titre multilingue ; textes du client au prochain démarrage, ceux du serveur aussitôt.
+    let mut rows = vec![AdvRow::Category(crate::ui::LANGUAGE_HEADING.into())];
     rows.push(AdvRow::Item { label: "Automatique".into(), checked: edit.language.is_none(), action: AdvAction::Language(None) });
     for (code, name) in edit.languages {
         rows.push(AdvRow::Item {
@@ -784,6 +785,9 @@ fn advanced_rows(edit: &OptionsEdit) -> Vec<AdvRow> {
             checked: edit.language.as_deref() == Some(*code),
             action: AdvAction::Language(Some(code.to_string())),
         });
+    }
+    if crate::assets::text_dir_for(edit.language.as_deref()) != crate::assets::text_dir() {
+        rows.push(AdvRow::Category(crate::ui::language_restart_hint(edit.language.as_deref()).into()));
     }
     for (title, category) in [("Packs de ressources : graphismes", Category::Graphics), ("Packs de ressources : sons", Category::Sounds)] {
         rows.push(AdvRow::Category(title.into()));

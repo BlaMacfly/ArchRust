@@ -140,9 +140,10 @@ impl AddonUi {
         if wanted.is_empty() {
             return;
         }
+        // Polices d'egui et secours CJK (`set_fonts` remplace tout, voir `fonts.rs`).
         let defs = self
             .font_defs
-            .get_or_insert_with(egui::FontDefinitions::default);
+            .get_or_insert_with(crate::fonts::definitions);
         let fallback = defs
             .families
             .get(&FontFamily::Proportional)
