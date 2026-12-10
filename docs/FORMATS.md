@@ -111,7 +111,7 @@ format D3D9 (DXT1/3/5, A8R8G8B8, palette 8 bits).
 ## Tables `ini`
 
 Texte INI (`[section]`, `clé=valeur`, clés répétées autorisées) en CP949 pour `ini/`, en
-Windows-1252 pour `ini_fr`, `ini_de`, `ini_es`. Certaines tables sont **positionnelles** : la
+Windows-1252 pour `ini_fr`, `ini_de`, `ini_es`, `ini_pt`. Certaines tables sont **positionnelles** : la
 section d'en-tête `[]` nomme les colonnes (`0=ModuleData1`, `1=DFF`…) et chaque `[TID]` donne
 `colonne=valeur` ; `charactertemplateclient.ini` colonne `DFF` = numéro du clump `a%07d.ecl`.
 
@@ -132,7 +132,7 @@ Couche de tables de valeurs écrite par le serveur (`archcore export-client-tabl
   de fichiers (`itemdatatable.txt`, `SKILL_CONST.txt`, `RefineryItem2.txt`, `LevelUpExp.txt`…, casse
   ignorée) et mêmes en-têtes que les tables d'Archonia ; une colonne propre à Archonia reste présente et
   vide. Texte en clair, fins de ligne CRLF, dans la page de code du dossier : CP949 pour `ini/`,
-  Windows-1252 pour `ini_fr`, `ini_de`, `ini_es`, Shift-JIS pour `ini_ja`, GBK pour `ini_zh`, CP949
+  Windows-1252 pour `ini_fr`, `ini_de`, `ini_es`, `ini_pt`, Shift-JIS pour `ini_ja`, GBK pour `ini_zh`, CP949
   pour `ini_ko`. Seuls les dossiers `ini` et `ini_*` sont servis ; tout autre fichier est ignoré (les
   packs gardent l'apparence).
 * **Priorité** : `Assets::read_file` sert d'abord ce dossier, puis les packs (`patches/`, `free-assets/`),
@@ -814,7 +814,9 @@ d'essai : `/potionauto vie|mana 0-100`.
 La langue choisie dans l'onglet Avancé des options vaut pour les textes du serveur (extension ArchCore) et
 pour ceux du client : le dossier `ini_*` lu au démarrage suit la langue comme dans Archonia (`ini` pour
 l'anglais, `ini_fr`, `ini_de`, `ini_es`, `ini_ko`, `ini_ja` en Shift-JIS, `ini_zh` en GBK), ainsi
-que `GetLocale()` des AddOns. Le même onglet active ou désactive chaque AddOn
+que `GetLocale()` des AddOns. Le portugais du Brésil lit `ini_pt` (Windows-1252, `GetLocale()` « ptBR »), dossier
+qu'Archonia n'a pas : il vient des données du serveur (`export-client-tables`), et une table absente de `ini_pt` est
+lue dans `ini/`. Le même onglet active ou désactive chaque AddOn
 (`saved-variables/AddOns.txt`, une ligne « Nom: disabled » ; `EnableAddOn` et `DisableAddOn` font de
 même), appliqué aussitôt en jeu par un rechargement de l'interface.
 

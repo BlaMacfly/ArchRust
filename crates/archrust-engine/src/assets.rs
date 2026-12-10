@@ -1243,10 +1243,12 @@ mod tests {
 }
 
 /// Dossier des textes du client pour la langue choisie, comme Archonia (`ini` pour l'anglais, sinon
-/// `ini_de`, `ini_fr`, `ini_es`, `ini_zh`, `ini_ko`, `ini_ja`) ; sans choix, le français.
+/// `ini_de`, `ini_fr`, `ini_es`, `ini_zh`, `ini_ko`, `ini_ja`) ; sans choix, le français. Portugais : `ini_pt`,
+/// que le client n'a pas et que le serveur écrit dans ses données (`server-data/ini_pt`, textes repris de
+/// Webzen) ; un fichier absent se lit dans `ini`.
 static TEXT_DIR: std::sync::RwLock<&'static str> = std::sync::RwLock::new("ini_fr");
 
-/// Dossier de textes d'un code de langue (`ui::LANGUAGES`) ; `ini` sans dossier propre (portugais).
+/// Dossier de textes d'un code de langue (`ui::LANGUAGES`) ; `ini` pour l'anglais et les langues inconnues.
 pub fn text_dir_for(code: Option<&str>) -> &'static str {
     match code.map(|c| c.to_ascii_lowercase()) {
         None => "ini_fr",
@@ -1254,6 +1256,7 @@ pub fn text_dir_for(code: Option<&str>) -> &'static str {
             "fr" => "ini_fr",
             "de" => "ini_de",
             "es" => "ini_es",
+            "pt" => "ini_pt",
             "ko" => "ini_ko",
             "ja" => "ini_ja",
             "zh" => "ini_zh",
@@ -1280,6 +1283,7 @@ pub fn wow_locale() -> &'static str {
         "ini" => "enUS",
         "ini_de" => "deDE",
         "ini_es" => "esES",
+        "ini_pt" => "ptBR",
         "ini_ko" => "koKR",
         "ini_ja" => "jaJP",
         "ini_zh" => "zhCN",
@@ -1302,7 +1306,8 @@ mod langue_tests {
         assert_eq!(text_dir_for(Some("en")), "ini");
         assert_eq!(text_dir_for(Some("fr")), "ini_fr");
         assert_eq!(text_dir_for(Some("zh-CN")), "ini_zh");
-        assert_eq!(text_dir_for(Some("pt-BR")), "ini", "pas de dossier portugais");
+        assert_eq!(text_dir_for(Some("pt-BR")), "ini_pt", "dossier écrit par le serveur");
+        assert_eq!(text_dir_for(Some("it")), "ini");
         assert_eq!(text_dir_for(None), "ini_fr");
         assert_eq!(CodePage::for_dir("ini_ja"), CodePage::ShiftJis);
     }
