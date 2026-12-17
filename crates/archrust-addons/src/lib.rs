@@ -29,7 +29,7 @@ pub mod ui;
 
 pub use manager::{
     AddonError, AddonManager, CameraInfo, EditEvent, HostCommand, HostState, ItemInfo, MonsterTemplateInfo,
-    ItemTemplateInfo, LoadedAddon, NativeFrameState, PartyMember, PointerInput, UnitInfo,
+    ItemTemplateInfo, LoadedAddon, NativeFrameState, PartyMember, PlayerSheet, PointerInput, UnitIdentity, UnitInfo,
 };
 pub use comm::ExtInfo;
 pub use manifest::Manifest;

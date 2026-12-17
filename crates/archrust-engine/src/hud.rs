@@ -159,6 +159,7 @@ pub use worldmap_ui::{draw_world_map, map_to_world, world_to_map, WorldMapUi, Wo
 
 #[path = "hud_status.rs"]
 mod status_ui;
+pub(crate) use status_ui::race_class_name;
 
 #[path = "hud_hotkey.rs"]
 mod hotkey_ui;
@@ -630,6 +631,11 @@ impl HudState {
     /// PV maximum d'un personnage quand le serveur le donne (facteurs de la vue d'un monstre).
     pub fn note_max_hp(&mut self, cid: i32, max_hp: i32) {
         self.max_hp_seen.insert(cid, max_hp.max(1));
+    }
+
+    /// PV maximum connus d'une entité en vue.
+    pub fn max_hp_seen(&self, cid: i32) -> Option<i32> {
+        self.max_hp_seen.get(&cid).copied()
     }
 
     /// Sac affiché dans la fenêtre d’inventaire (0 à 4).

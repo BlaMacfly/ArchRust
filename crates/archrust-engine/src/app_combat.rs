@@ -255,7 +255,7 @@ impl App {
     /// Le personnage `cid` (modèle `tid`) peut-il être attaqué : monstre, joueur ennemi, ou invocation selon la règle
     /// de `app_summons.rs` (jamais la sienne). Jamais si le joueur ou la cible est métamorphosé en animal (`Type` & 8,
     /// voir `app_morph.rs`).
-    fn combat_can_attack(&mut self, cid: i32, tid: Option<i32>) -> bool {
+    pub(super) fn combat_can_attack(&mut self, cid: i32, tid: Option<i32>) -> bool {
         if !self.morph_allows_attack(cid) {
             return false;
         }
@@ -282,17 +282,7 @@ impl App {
                     self.combat.dead.remove(&c.cid);
                 }
             }
-            WorldEvent::CharacterUpdated { cid, stats, action_status: status, .. } => {
-                if *cid == me {
-                    if let Some(s) = stats {
-                        if s.exp.is_some() && s.exp != self.hud.stats.exp {
-                            self.addons.fire("PLAYER_XP_UPDATE", "player");
-                        }
-                        if s.money.is_some() && s.money != self.hud.stats.money {
-                            self.addons.fire_event("PLAYER_MONEY", &[]);
-                        }
-                    }
-                }
+            WorldEvent::CharacterUpdated { cid, action_status: status, .. } => {
                 if let Some(status) = *status {
                     self.combat_status(*cid, status);
                 }

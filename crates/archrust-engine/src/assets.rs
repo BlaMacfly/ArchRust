@@ -419,6 +419,22 @@ impl Assets {
         touched
     }
 
+    /// Shaders `name` fournis par les packs actifs (pack, source WGSL), du plus prioritaire au moins prioritaire.
+    pub fn pack_shaders(&self, name: &str) -> Vec<(String, String)> {
+        let packs = self.patches.read().unwrap();
+        packs
+            .candidates(archrust_patch::ResourceKind::Shader, name)
+            .iter()
+            .filter_map(|r| match packs.read_resolved(r) {
+                Ok(bytes) => Some((r.patch_id.clone(), String::from_utf8_lossy(&bytes).into_owned())),
+                Err(e) => {
+                    log::warn!("shader « {name} » du pack {} illisible : {e}", r.patch_id);
+                    None
+                }
+            })
+            .collect()
+    }
+
     /// Jeux d'effets du client (`effect/ini/new/efffile_set.eff` + `efffile_var.eff`), en cache.
     /// Sans client ou sans ces fichiers : table vide (un message de débogage).
     pub fn effect_sets(&self) -> Arc<archrust_data::EffectSets> {

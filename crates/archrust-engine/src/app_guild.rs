@@ -1137,6 +1137,12 @@ impl App {
         self.guild.state.member(&me)
     }
 
+    /// Rang du joueur dans sa guilde pour les AddOns : titre traduit et numéro (vide et 0 sans guilde).
+    pub(super) fn guild_rank_label(&mut self, assets: &Assets) -> (String, i64) {
+        let Some(r) = self.my_member().map(|m| m.rank) else { return Default::default() };
+        (rank_title(self.guild.data(assets), r), r.into())
+    }
+
     fn guild_message(&mut self, text: &str, argb: u32) {
         if text.is_empty() {
             return;

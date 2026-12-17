@@ -99,6 +99,8 @@ Events fired by the client:
 | `PLAYER_LEVEL_UP` | new level |
 | `PLAYER_XP_UPDATE` | `player` |
 | `PLAYER_MONEY` | — |
+| `PLAYER_GUILD_UPDATE` | `player` (guild, rank or member count changed) |
+| `ZONE_CHANGED_NEW_AREA` | — (read `GetZoneText()`) |
 | `CHAT_MSG_LOOT`, `CHAT_MSG_MONEY` | text (item or gold picked up) |
 | `ARCHRUST_LOOT_SPAWNED` | IID, TID, count (item dropped on the ground) |
 | `ARCHRUST_LOOT_REMOVED` | IID (item picked up or gone) |
@@ -327,10 +329,11 @@ Unit tokens: `player`, `target`, `nameplate1`…`nameplateN` (units in view), `p
 
 | Area | Functions |
 |---|---|
-| Units | `UnitExists`, `UnitName`, `GetUnitName`, `UnitGUID`, `UnitIsPlayer`, `UnitIsUnit`, `UnitIsDead`, `UnitHealth`, `UnitHealthMax` (highest seen when the server does not send it), `UnitPower`, `UnitPowerMax`, `UnitPowerType`, `UnitLevel`, `UnitClass`, `UnitRace`, `UnitFactionGroup`, `UnitPosition` (ArchLord x, y, z), `UnitDistanceSquared`, `CheckInteractDistance`, `UnitCanAttack`, `UnitIsFriend`, `UnitReaction`, `GetPlayerFacing`, `IsPlayerMoving`, `GetPlayerMapPosition` |
+| Units | `UnitExists`, `UnitName`, `GetUnitName`, `UnitGUID`, `UnitIsPlayer`, `UnitIsUnit`, `UnitIsDead`, `UnitHealth`, `UnitHealthMax` (highest seen when the server does not send it), `UnitPower`, `UnitPowerMax`, `UnitPowerType`, `UnitLevel` (-1: unknown), `UnitClass`, `UnitClassBase`, `UnitRace` (players in view included), `UnitFactionGroup`, `UnitPosition` (ArchLord x, y, z), `UnitDistanceSquared`, `CheckInteractDistance`, `UnitCanAttack`, `UnitIsEnemy`, `UnitIsFriend`, `UnitReaction` (2 hostile, 5 friendly; for a player, according to the player versus player rules), `UnitAffectingCombat`, `GetPlayerFacing`, `IsPlayerMoving`, `GetPlayerMapPosition`; `UnitIsPlayer` is true for every player, not only yours (`UnitIsUnit(unit, "player")`) |
+| Character | `GetMoney`, `UnitXP`, `UnitXPMax`, `GetZoneText` (also `GetRealZoneText`, `GetMinimapZoneText`), `IsInGuild`, `GetGuildInfo(unit)` (name; rank and rank number for the player only), `GetNumGuildMembers` |
 | Target (client side) | `TargetUnit(unit or name)`, `TargetNearest`, `ClearTarget` |
 | Party (5 members at most) | `IsInGroup`, `GetNumGroupMembers` (player included), `GetNumSubgroupMembers`, `UnitInParty`, `UnitIsGroupLeader`, `GetPartyInvitations()` (names of pending inviters), `InviteUnit(name or unit)`, `UninviteUnit`, `PromoteToLeader`, `AcceptGroup`, `DeclineGroup`, `LeaveParty`, `C_PartyInfo.InviteUnit`, `C_PartyInfo.LeaveParty`; these requests go through the client's `/inviter`… commands |
-| Chat | `print`, `SendChatMessage(text, type)` (typed messages also go through it: hookable), `DEFAULT_CHAT_FRAME:AddMessage`, `ChatFrame_AddMessageEventFilter(event, filter)` (hide or rewrite incoming messages), `RunMacroText("/goto …")` |
+| Chat | `print`, `SendChatMessage(text, type)` (typed messages also go through it: hookable; type `WHISPER`: `SendChatMessage(text, "WHISPER", nil, name)`; an unknown type is not sent), `DEFAULT_CHAT_FRAME:AddMessage`, `ChatFrame_AddMessageEventFilter(event, filter)` (hide or rewrite incoming messages), `RunMacroText("/goto …")` |
 | Inventory | `GetItemInfo(tid or name)`, `GetItemCount`, `C_Container.GetContainerNumSlots`, `C_Container.GetContainerItemInfo`, `ArchRust.GetInventory()` |
 | Combat | `CombatLogGetCurrentEventInfo()` → timestamp, `"SWING_DAMAGE"`/`"SPELL_HEAL"`, false, source GUID, source name, 0, 0, dest GUID, dest name, 0, 0, amount, remaining HP |
 | Time | `GetTime`, `GetTimePreciseSec`, `debugprofilestop`, `GetFramerate`, `C_Timer.After`, `C_Timer.NewTimer`, `C_Timer.NewTicker(period, f, n)` (`:Cancel()`, `:IsCancelled()`) |
@@ -343,7 +346,7 @@ Unit tokens: `player`, `target`, `nameplate1`…`nameplateN` (units in view), `p
 
 | Function | Effect |
 |---|---|
-| `ArchRust.GetUnits()` | units in view: `{guid, token, cid, tid, name, level, hp, hpMax, x, y, z, facing, moving}` |
+| `ArchRust.GetUnits()` | units in view: `{guid, token, cid, tid, name, level, hp, hpMax, x, y, z, facing, moving, attackable, guild, class, className, race, raceName}` (class and race: players only) |
 | `ArchRust.GetUnit(unit)` / `GetNumUnits()` | one unit (same shape) / how many |
 | `ArchRust.GetInventory()` | items: `{id, tid, name, count, where = "bag"/"equipped"/"other", tab, row, col}` |
 | `ArchRust.GetCamera()` | distance, yaw°, pitch°, field of view° |

@@ -264,11 +264,11 @@ impl SkyRenderer {
     ) -> Self {
         let sky_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("sky"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("sky.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(crate::shaders::source("sky")),
         });
         let nature_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("nature"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("nature.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(crate::shaders::source("nature")),
         });
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("sky uniform"),

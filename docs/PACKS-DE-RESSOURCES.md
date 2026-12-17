@@ -176,7 +176,7 @@ extraits du client ArchLord.
 | Animations `.ean` | format d'origine, par `[[files]]` | doivent correspondre au squelette du modèle |
 | Sons | WAV, MP3 | OGG et FLAC non pris en charge |
 | Tables `ini` | format d'origine, par `[[files]]` | à manier avec prudence : une table incohérente gêne le jeu |
-| Shaders `[[shaders]]` | WGSL | **déclarés mais pas encore appliqués** par le moteur |
+| Shaders `[[shaders]]` | WGSL : `shader` (personnages, décor), `terrain`, `water`, `grass`, `nature`, `sky`, `post` | appliqués **au démarrage** ; mêmes points d'entrée, attributs et blocs que le shader d'origine (`crates/archrust-engine/src/`), sinon refusé au journal et remplacé par le suivant, puis par celui du moteur |
 
 Rechargement à chaud : un pack déposé, modifié ou retiré dans `assets/` ou `patches/` s'applique en
 cours de jeu (textures, sol, images d'interface, sons) ; une musique déjà lancée continue jusqu'à son

@@ -142,3 +142,67 @@ fn archace_and_helloarch_run() {
     let hello = std::fs::read_to_string(tmp.path().join("sv/HelloArch.lua")).unwrap();
     assert!(hello.contains("logins = 1"), "{hello}");
 }
+
+/// Classe, race, guilde, argent, expérience et région vus par les AddOns.
+#[test]
+fn identity_and_player_sheet() {
+    let dir = tempfile::tempdir().unwrap();
+    let mgr = AddonManager::new(dir.path().join("sv")).unwrap();
+    let knight = std::sync::Arc::new(archrust_addons::UnitIdentity {
+        race_name: "Humain".into(),
+        race: "Human".into(),
+        race_id: 1,
+        class_name: "Chevalier".into(),
+        class: "KNIGHT".into(),
+        class_id: 1,
+    });
+    let me = UnitInfo { identity: Some(knight.clone()), guild: Some("Les Testeurs".into()), in_combat: true, ..unit(1, "Moi", 100, 0.0) };
+    let wolf = UnitInfo { tid: 50, level: 12, attackable: true, ..unit(2, "Loup", 30, 5.0) };
+    let other = UnitInfo { identity: Some(knight), ..unit(3, "Autre", 80, 9.0) };
+    mgr.sync_world(Some(me), vec![wolf, other], None);
+    mgr.run_script(
+        r#"
+        seen = {}
+        local f = CreateFrame("Frame")
+        for _, e in ipairs({ "PLAYER_MONEY", "PLAYER_XP_UPDATE", "ZONE_CHANGED_NEW_AREA", "PLAYER_GUILD_UPDATE" }) do f:RegisterEvent(e) end
+        f:SetScript("OnEvent", function(_, e) seen[e] = (seen[e] or 0) + 1 if e == "PLAYER_MONEY" then money = GetMoney() end end)
+        assert(GetZoneText() == "ArchLord", "région inconnue")
+        assert(UnitXPMax("player") == 1, "jamais 0")
+        "#,
+    )
+    .unwrap();
+    let sheet = archrust_addons::PlayerSheet {
+        money: 1234,
+        exp: 50,
+        exp_max: 200,
+        zone: "Eirnor".into(),
+        guild_rank: ("Maître".into(), 10),
+        guild_members: (20, 3),
+    };
+    mgr.set_player_sheet(sheet.clone());
+    mgr.set_player_sheet(sheet);
+    mgr.run_script(
+        r#"
+        for _, e in ipairs({ "PLAYER_MONEY", "PLAYER_XP_UPDATE", "ZONE_CHANGED_NEW_AREA", "PLAYER_GUILD_UPDATE" }) do assert(seen[e] == 1, e) end
+        assert(money == 1234, "argent lisible pendant l'événement")
+        assert(UnitXP("player") == 50 and UnitXPMax("player") == 200 and GetZoneText() == "Eirnor")
+        local shown, token, id = UnitClass("player")
+        assert(shown == "Chevalier" and token == "KNIGHT" and id == 1)
+        local race, rtoken = UnitRace("player")
+        assert(race == "Humain" and rtoken == "Human")
+        local guild, rank, index = GetGuildInfo("player")
+        assert(IsInGuild() and guild == "Les Testeurs" and rank == "Maître" and index == 10)
+        local total, online = GetNumGuildMembers()
+        assert(total == 20 and online == 3)
+        assert(UnitAffectingCombat("player"))
+        local wolf, other = ArchRust.GetUnits()[1], nil
+        for _, u in ipairs(ArchRust.GetUnits()) do if u.cid == 2 then wolf = u elseif u.cid == 3 then other = u end end
+        assert(wolf.level == 12 and wolf.attackable and wolf.class == nil)
+        assert(other.class == "KNIGHT" and not other.attackable)
+        assert(UnitCanAttack("player", wolf.guid) and not UnitIsFriend("player", wolf.guid) and UnitReaction(wolf.guid, "player") == 2)
+        assert(UnitIsPlayer(other.guid) and not UnitIsPlayer(wolf.guid) and UnitReaction(other.guid, "player") == 5)
+        assert(select(2, UnitClass(wolf.guid)) == "WARRIOR" and UnitRace(wolf.guid) == nil)
+        "#,
+    )
+    .unwrap();
+}

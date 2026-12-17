@@ -738,6 +738,7 @@ impl App {
             }
         }
         let window = Arc::new(event_loop.create_window(attrs)?);
+        crate::shaders::load(|name| self.assets.pack_shaders(name));
         let mut renderer = Renderer::new(window.clone())?;
         let egui_ctx = egui::Context::default();
         // Chinois, japonais et coréen : polices de secours après celles d'egui (voir `fonts.rs`).

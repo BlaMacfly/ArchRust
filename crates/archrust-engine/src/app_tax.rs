@@ -94,7 +94,7 @@ impl TaxGlue {
     }
 
     /// Nom traduit d'une région de `RegionTemplate.ini` (`FUN_14048d970`), retenu pour la dernière région vue.
-    fn region_name(&mut self, assets: &Assets, region: u16) -> Option<String> {
+    pub(super) fn region_name(&mut self, assets: &Assets, region: u16) -> Option<String> {
         if let Some((r, n)) = &self.here {
             if *r == region {
                 return Some(n.clone());

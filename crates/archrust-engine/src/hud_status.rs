@@ -322,7 +322,7 @@ fn named_color(assets: &Assets, name: &str) -> Color32 {
 
 /// « race classe » de `ini/chartype.ini` (`Race=1:Human`, `Class=1:Knight:Berserker:Warrior:Slayer:…`, une colonne par
 /// race) : FUN_1401a3b90, FUN_1401a3be0, chaîne « %s » puis « %s ».
-pub(super) fn race_class_name(assets: &Assets, race: i32, class: i32) -> String {
+pub(crate) fn race_class_name(assets: &Assets, race: i32, class: i32) -> String {
     let Ok(t) = assets.table("ini", "chartype.ini") else { return String::new() };
     let Some(s) = t.sections.iter().find(|s| s.name.eq_ignore_ascii_case("CharType")) else { return String::new() };
     let (values, column) = (|k: &str| s.get_all(k).map(str::to_string).collect::<Vec<_>>(), usize::try_from(race).unwrap_or(0));

@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::addon_ui::{AddonUi, AddonUiOutput};
-use archrust_addons::{CameraInfo, ItemInfo, ItemTemplateInfo, MonsterTemplateInfo, UnitInfo};
+use archrust_addons::{CameraInfo, ItemInfo, ItemTemplateInfo, MonsterTemplateInfo, PlayerSheet, UnitIdentity, UnitInfo};
 use winit::keyboard::ModifiersState;
 
 /// Alias façon World of Warcraft de quelques fenêtres natives d'Archonia : chaque fenêtre est une
@@ -140,14 +140,48 @@ pub struct AddonGlue {
     ui_scale: Option<f32>,
     /// Extensions ArchRust négociées avec le serveur monde (gardées pour chaque rechargement).
     pub extensions: Option<archrust_addons::ExtInfo>,
+    /// Race et classe des modèles déjà vus.
+    identities: HashMap<i32, Option<std::sync::Arc<UnitIdentity>>>,
+    /// Niveau de chaque modèle de monstre (`CharacterDataTable.txt`).
+    monster_levels: HashMap<i32, i64>,
 }
+
+impl AddonGlue {
+    /// Race et classe du modèle de personnage `tid` ; `None` sans race connue.
+    pub fn identity(&mut self, assets: &Assets, tid: i32) -> Option<std::sync::Arc<UnitIdentity>> {
+        self.identities
+            .entry(tid)
+            .or_insert_with(|| {
+                let info = crate::worn::wearer_info(assets, tid);
+                if info.race == 0 {
+                    return None;
+                }
+                let (race, class) = crate::login_settings::template_identity(assets, tid);
+                // « Human Knight » de `chartype.ini` : la race, puis la classe.
+                let shown = crate::hud::race_class_name(assets, info.race, info.class);
+                let (race_name, class_name) = shown.split_once(' ').unwrap_or((race, &class));
+                Some(std::sync::Arc::new(UnitIdentity {
+                    race_name: race_name.to_string(),
+                    race: race.to_string(),
+                    race_id: info.race.into(),
+                    class_name: class_name.to_string(),
+                    class: class.to_uppercase(),
+                    class_id: info.class.into(),
+                }))
+            })
+            .clone()
+    }
+}
+
+/// Niveau inconnu, comme dans WoW (autre joueur hors du groupe et de la guilde, PNJ).
+const UNKNOWN_LEVEL: i64 = -1;
 
 fn unit_of(e: &Entity, moving: bool) -> UnitInfo {
     UnitInfo {
         cid: e.cid,
         tid: e.tid,
         name: e.name.clone(),
-        level: 1,
+        level: UNKNOWN_LEVEL,
         hp: e.hp.map(i64::from),
         hp_max: None,
         mp: None,
@@ -155,6 +189,7 @@ fn unit_of(e: &Entity, moving: bool) -> UnitInfo {
         position: e.position.to_array(),
         facing: e.turn_y,
         moving,
+        ..Default::default()
     }
 }
 
@@ -417,13 +452,30 @@ impl App {
                 u.hp_max = s.max_hp.map(i64::from);
                 u.mp = s.mp.map(i64::from);
                 u.mp_max = s.max_mp.map(i64::from);
+                u.identity = self.addon_glue.identity(&self.assets, u.tid);
+                u.guild = self.guild.state.info.as_ref().map(|g| g.name.clone());
+                u.in_combat = self.portal_combat_mode();
                 u
             });
-        let units: Vec<UnitInfo> = self
+        let mut units: Vec<UnitInfo> = self
             .entities
             .iter()
             .map(|e| unit_of(e, Self::is_moving(e)))
             .collect();
+        for u in &mut units {
+            u.hp_max = self.hud.max_hp_seen(u.cid).map(i64::from);
+            u.attackable = self.combat_can_attack(u.cid, Some(u.tid));
+            if let Some(level) = self.addon_glue.monster_levels.get(&u.tid) {
+                u.level = *level;
+                continue;
+            }
+            u.guild = self.guild.state.links.get(&u.cid).cloned();
+            if self.combat_char_type(u.tid) & 1 != 0 {
+                u.identity = self.addon_glue.identity(&self.assets, u.tid);
+                let known = self.party.stats.get(&u.cid).and_then(|s| s.level).map(i64::from);
+                u.level = known.or_else(|| self.guild.state.member(&u.name).map(|m| m.level)).unwrap_or(UNKNOWN_LEVEL);
+            }
+        }
         // Inventaire : reconstruit seulement s'il a changé.
         let sig = self.items.values().fold(self.items.len() as u64, |acc, i| {
             acc.wrapping_mul(31)
@@ -455,6 +507,25 @@ impl App {
             v
         });
         self.addons.sync_world(player, units, inventory);
+        self.sync_addons_sheet();
+    }
+
+    /// Argent, expérience, région et guilde du joueur → AddOns.
+    fn sync_addons_sheet(&mut self) {
+        let stats = &self.hud.stats;
+        let (money, exp, level) = (stats.money.unwrap_or(0), stats.exp.unwrap_or(0), stats.level.unwrap_or(1));
+        let assets = self.assets.clone();
+        let guild_rank = self.guild_rank_label(&assets);
+        let (online, total) = self.guild.state.counts();
+        let sheet = PlayerSheet {
+            money,
+            exp,
+            exp_max: self.hud.level_exp(&assets, level).unwrap_or(0),
+            zone: self.zone_region.as_ref().map(|z| z.region).and_then(|r| self.tax.region_name(&assets, r)).unwrap_or_default(),
+            guild_rank,
+            guild_members: (total, online),
+        };
+        self.addons.set_player_sheet(sheet);
     }
 
     /// Caméra, matrice de projection, secteurs chargés, touches de modification → AddOns.
@@ -502,6 +573,7 @@ impl App {
                 .clone();
             self.addons.set_host(|h| h.item_templates = templates);
             let monsters = std::sync::Arc::new(monster_templates(&self.assets));
+            self.addon_glue.monster_levels = monsters.iter().map(|m| (m.tid, m.level)).collect();
             self.addons.set_host(|h| h.monster_templates = monsters);
             self.addon_glue.inventory_sig = None;
             self.sync_addons_frame();
@@ -621,7 +693,7 @@ impl App {
         for cmd in self.addons.drain_commands() {
             match cmd {
                 HostCommand::Print(l) => self.ui.push_chat(l),
-                HostCommand::Chat { message, kind, .. } => {
+                HostCommand::Chat { message, kind, target } => {
                     // Groupe, guilde et cri : préfixes `/p`, `/g`, `/s` d'Archonia (voir `chat::prefixed`).
                     let mode = match kind.to_ascii_uppercase().as_str() {
                         "PARTY" => Some(archrust_netclient::chat::chat_type::PARTY),
@@ -629,14 +701,12 @@ impl App {
                         "YELL" => Some(archrust_netclient::chat::chat_type::WORD_BALLOON),
                         _ => None,
                     };
-                    match (mode, &self.net) {
-                        (Some(kind), Some(net)) => net.send(Command::Chat { kind, message }),
-                        _ => {
-                            if kind != "SAY" {
-                                log::debug!("canal {kind} non géré par le serveur : envoyé en SAY");
-                            }
-                            self.say(message);
-                        }
+                    // Un canal inconnu n'est jamais dit à voix haute : le message ne s'adressait pas à tous.
+                    match (mode, kind.as_str(), target, &self.net) {
+                        (Some(kind), _, _, Some(net)) => net.send(Command::Chat { kind, message }),
+                        (None, "WHISPER", Some(to), Some(net)) if !to.trim().is_empty() => net.send(Command::Whisper { to: to.trim().to_string(), message }),
+                        (None, "SAY", ..) => self.say(message),
+                        _ => log::warn!("SendChatMessage : canal {kind} absent d'ArchLord ou sans destinataire, message non envoyé"),
                     }
                 }
                 HostCommand::PlaySound(p) => {

@@ -271,6 +271,7 @@ impl App {
     /// Groupe vu par les AddOns : membres (noms, PV) et invitations en attente.
     pub(super) fn party_addons_sync(&mut self) {
         let view = self.party_view();
+        let seen: HashMap<i32, i32> = self.player.iter().chain(self.entities.iter()).map(|e| (e.cid, e.tid)).collect();
         let members = view
             .members
             .into_iter()
@@ -280,6 +281,7 @@ impl App {
                 level: s.level.map(i64::from),
                 hp: s.hp.map(i64::from),
                 hp_max: s.max_hp.map(i64::from),
+                identity: seen.get(&cid).and_then(|tid| self.addon_glue.identity(&self.assets, *tid)),
             })
             .collect();
         let invitations = self.party.state.invitations.iter().map(|i| i.name.clone()).collect();

@@ -71,6 +71,7 @@ pub fn resolve_unit(s: &SharedState, token: &str) -> Option<(UnitInfo, bool)> {
                     level: m.level.unwrap_or(0),
                     hp: m.hp,
                     hp_max: m.hp_max,
+                    identity: m.identity.clone(),
                     ..Default::default()
                 })
             })
@@ -112,6 +113,13 @@ fn unit_arg(v: &Value) -> String {
         Value::String(s) => s.to_str().map(|s| s.to_string()).unwrap_or_default(),
         _ => String::new(),
     }
+}
+
+/// Des deux unités d'une relation, celle qui n'est pas le joueur (le joueur si les deux le désignent) ; rien si l'une
+/// n'existe pas.
+fn other_unit(s: &SharedState, a: &Value, b: &Value) -> Option<(UnitInfo, bool)> {
+    let (a, b) = (resolve_unit(s, &unit_arg(a))?, resolve_unit(s, &unit_arg(b))?);
+    Some(if b.1 { a } else { b })
 }
 
 /// Table Lua décrivant une unité (`ArchRust.GetUnit`, `ArchRust.GetUnits`).
@@ -212,6 +220,14 @@ fn unit_table(lua: &Lua, u: &UnitInfo, is_player: bool, token: &str) -> mlua::Re
     t.set("facing", u.facing)?;
     t.set("moving", u.moving)?;
     t.set("isPlayer", is_player)?;
+    t.set("attackable", !is_player && u.attackable)?;
+    t.set("guild", u.guild.as_deref())?;
+    if let Some(i) = &u.identity {
+        t.set("class", i.class.as_str())?;
+        t.set("className", i.class_name.as_str())?;
+        t.set("race", i.race.as_str())?;
+        t.set("raceName", i.race_name.as_str())?;
+    }
     Ok(t)
 }
 
@@ -477,15 +493,29 @@ pub fn install(lua: &Lua, shared: Shared) -> mlua::Result<()> {
     )?;
     g.set("GetCurrentRegion", lua.create_function(|_, ()| Ok(3))?)?;
     g.set("GetCurrentRegionName", lua.create_function(|_, ()| Ok("EU"))?)?;
-    g.set("GetZoneText", lua.create_function(|_, ()| Ok("ArchLord"))?)?;
-    g.set("GetRealZoneText", lua.create_function(|_, ()| Ok("ArchLord"))?)?;
+    func!("GetZoneText", s, move |_, ()| {
+        let zone = s.borrow().host.sheet.zone.clone();
+        Ok(if zone.is_empty() { "ArchLord".to_string() } else { zone })
+    });
+    g.set("GetRealZoneText", g.get::<Function>("GetZoneText")?)?;
     g.set("GetSubZoneText", lua.create_function(|_, ()| Ok(""))?)?;
-    g.set("GetMinimapZoneText", lua.create_function(|_, ()| Ok("ArchLord"))?)?;
-    g.set("GetMoney", lua.create_function(|_, ()| Ok(0))?)?;
+    g.set("GetMinimapZoneText", g.get::<Function>("GetZoneText")?)?;
+    func!("GetMoney", s, move |_, ()| Ok(s.borrow().host.sheet.money));
     // Groupe (paquets 0x08 / 0x09 d'ArchLord) : cinq membres au plus, pas de raid.
     func!("IsInGroup", s, move |_, _: MultiValue| Ok(!s.borrow().host.party.is_empty()));
     g.set("IsInRaid", lua.create_function(|_, _: MultiValue| Ok(false))?)?;
-    g.set("IsInGuild", lua.create_function(|_, ()| Ok(false))?)?;
+    func!("IsInGuild", s, move |_, ()| {
+        Ok(s.borrow().host.player.as_ref().is_some_and(|p| p.guild.is_some()))
+    });
+    // Nom, rang (texte, numéro) ; le rang n'est connu que pour le joueur.
+    func!("GetGuildInfo", s, move |_, u: Value| {
+        let st = s.borrow();
+        let Some((u, me)) = resolve_unit(&st, &unit_arg(&u)) else { return Ok((None, None, None)) };
+        let rank = (me && u.guild.is_some()).then(|| st.host.sheet.guild_rank.clone());
+        let (text, index) = rank.map_or((None, None), |(t, i)| (Some(t), Some(i)));
+        Ok((u.guild, text, index))
+    });
+    func!("GetNumGuildMembers", s, move |_, ()| Ok(s.borrow().host.sheet.guild_members));
     func!("GetNumGroupMembers", s, move |_, _: MultiValue| Ok(s.borrow().host.party.len()));
     func!("GetNumSubgroupMembers", s, move |_, _: MultiValue| {
         Ok(s.borrow().host.party.len().saturating_sub(1))
@@ -543,7 +573,8 @@ pub fn install(lua: &Lua, shared: Shared) -> mlua::Result<()> {
         Ok(resolve_unit(&s.borrow(), &unit_arg(&u)).map(|(u, p)| guid_of(&u, p)))
     });
     func!("UnitIsPlayer", s, move |_, u: Value| {
-        Ok(resolve_unit(&s.borrow(), &unit_arg(&u)).is_some_and(|(_, p)| p))
+        let st = s.borrow();
+        Ok(resolve_unit(&st, &unit_arg(&u)).is_some_and(|(u, me)| me || u.identity.is_some() || st.host.party.iter().any(|m| m.cid == u.cid)))
     });
     func!("UnitIsUnit", s, move |_, (a, b): (Value, Value)| {
         let st = s.borrow();
@@ -589,16 +620,23 @@ pub fn install(lua: &Lua, shared: Shared) -> mlua::Result<()> {
             .unwrap_or(0))
     });
     g.set("UnitEffectiveLevel", g.get::<Function>("UnitLevel")?)?;
-    // Classe / race : pas encore décodées depuis le serveur → valeurs neutres.
-    g.set(
-        "UnitClass",
-        lua.create_function(|_, _: MultiValue| Ok(("Aventurier", "ADVENTURER", 0)))?,
-    )?;
-    g.set("UnitClassBase", g.get::<Function>("UnitClass")?)?;
-    g.set(
-        "UnitRace",
-        lua.create_function(|_, _: MultiValue| Ok(("Humain", "Human", 1)))?,
-    )?;
+    // Classe et race : nom affiché, jeton, numéro. Un monstre ou un PNJ n'en a pas dans ArchLord ; WoW donne
+    // « guerrier » à ses créatures, d'où ce repli (beaucoup d'AddOns indexent une table par ce jeton).
+    func!("UnitClass", s, move |_, u: Value| {
+        let Some((u, _)) = resolve_unit(&s.borrow(), &unit_arg(&u)) else { return Ok((None, None, None)) };
+        Ok(match u.identity {
+            Some(i) => (Some(i.class_name.clone()), Some(i.class.clone()), Some(i.class_id)),
+            None => (Some(u.name), Some("WARRIOR".to_string()), Some(0)),
+        })
+    });
+    func!("UnitClassBase", s, move |_, u: Value| {
+        let Some((u, _)) = resolve_unit(&s.borrow(), &unit_arg(&u)) else { return Ok((None, None)) };
+        Ok(u.identity.map_or((Some("WARRIOR".to_string()), Some(0)), |i| (Some(i.class.clone()), Some(i.class_id))))
+    });
+    func!("UnitRace", s, move |_, u: Value| {
+        let id = resolve_unit(&s.borrow(), &unit_arg(&u)).and_then(|(u, _)| u.identity);
+        Ok(id.map_or((None, None, None), |i| (Some(i.race_name.clone()), Some(i.race.clone()), Some(i.race_id))))
+    });
     g.set(
         "UnitFactionGroup",
         lua.create_function(|_, _: MultiValue| Ok(("Neutral", "Neutre")))?,
@@ -609,7 +647,6 @@ pub fn install(lua: &Lua, shared: Shared) -> mlua::Result<()> {
         lua.create_function(|_, _: MultiValue| Ok("normal"))?,
     )?;
     for name in [
-        "UnitAffectingCombat",
         "UnitIsAFK",
         "UnitIsDND",
         "UnitIsGhost",
@@ -623,17 +660,22 @@ pub fn install(lua: &Lua, shared: Shared) -> mlua::Result<()> {
         "UnitIsConnected",
         lua.create_function(|_, _: MultiValue| Ok(true))?,
     )?;
-    func!("UnitIsFriend", s, move |_, (_a, b): (Value, Value)| {
-        Ok(resolve_unit(&s.borrow(), &unit_arg(&b)).is_some_and(|(_, p)| p))
+    func!("UnitAffectingCombat", s, move |_, u: Value| {
+        Ok(resolve_unit(&s.borrow(), &unit_arg(&u)).is_some_and(|(u, _)| u.in_combat))
     });
-    func!("UnitCanAttack", s, move |_, (_a, b): (Value, Value)| {
-        Ok(resolve_unit(&s.borrow(), &unit_arg(&b)).is_some_and(|(_, p)| !p))
+    // Relation entre deux unités : le client ne connaît que celles du joueur, l'unité qui n'est pas lui compte.
+    func!("UnitIsFriend", s, move |_, (a, b): (Value, Value)| {
+        Ok(other_unit(&s.borrow(), &a, &b).is_some_and(|(u, me)| me || !u.attackable))
+    });
+    func!("UnitCanAttack", s, move |_, (a, b): (Value, Value)| {
+        Ok(other_unit(&s.borrow(), &a, &b).is_some_and(|(u, me)| !me && u.attackable))
     });
     g.set("UnitIsEnemy", g.get::<Function>("UnitCanAttack")?)?;
-    g.set(
-        "UnitReaction",
-        lua.create_function(|_, _: MultiValue| Ok(4))?,
-    )?;
+    // 2 hostile, 5 amical ; sans unité, rien.
+    func!("UnitReaction", s, move |_, (a, b): (Value, Option<Value>)| {
+        let unit = other_unit(&s.borrow(), &a, b.as_ref().unwrap_or(&a));
+        Ok(unit.map(|(u, me)| if !me && u.attackable { 2 } else { 5 }))
+    });
     func!("UnitPosition", s, move |_, u: Value| {
         let p = resolve_unit(&s.borrow(), &unit_arg(&u)).map(|(u, _)| u.position);
         Ok(match p {
@@ -686,8 +728,17 @@ pub fn install(lua: &Lua, shared: Shared) -> mlua::Result<()> {
     func!("IsPlayerMoving", s, move |_, ()| {
         Ok(s.borrow().host.player.as_ref().is_some_and(|p| p.moving))
     });
-    g.set("UnitXP", lua.create_function(|_, _: MultiValue| Ok(0))?)?;
-    g.set("UnitXPMax", lua.create_function(|_, _: MultiValue| Ok(1))?)?;
+    // Connue pour le joueur seulement ; le maximum n'est jamais 0, les AddOns divisent par lui.
+    func!("UnitXP", s, move |_, u: Option<Value>| {
+        let st = s.borrow();
+        let me = u.is_none_or(|u| resolve_unit(&st, &unit_arg(&u)).is_some_and(|(_, me)| me));
+        Ok(if me { st.host.sheet.exp } else { 0 })
+    });
+    func!("UnitXPMax", s, move |_, u: Option<Value>| {
+        let st = s.borrow();
+        let me = u.is_none_or(|u| resolve_unit(&st, &unit_arg(&u)).is_some_and(|(_, me)| me));
+        Ok(if me { st.host.sheet.exp_max.max(1) } else { 1 })
+    });
 
     // Cible (côté client)
     func!("TargetUnit", s, move |lua, (u, _exact): (Value, Option<bool>)| {

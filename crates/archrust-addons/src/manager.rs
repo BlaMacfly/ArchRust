@@ -32,6 +32,8 @@ pub struct PartyMember {
     pub level: Option<i64>,
     pub hp: Option<i64>,
     pub hp_max: Option<i64>,
+    /// Race et classe, si le modèle est connu.
+    pub identity: Option<std::sync::Arc<UnitIdentity>>,
 }
 
 /// Une unité (personnage, PNJ, monstre) telle que les AddOns la voient.
@@ -50,6 +52,38 @@ pub struct UnitInfo {
     /// Orientation en degrés (convention Archonia).
     pub facing: f32,
     pub moving: bool,
+    /// Personnage d'un joueur (soi compris) : race, classe ; `None` pour un monstre ou un PNJ.
+    pub identity: Option<std::sync::Arc<UnitIdentity>>,
+    /// Guilde, si elle est connue.
+    pub guild: Option<String>,
+    /// Le joueur peut l'attaquer (règles du client : monstre, ennemi de guerre, PvP…).
+    pub attackable: bool,
+    pub in_combat: bool,
+}
+
+/// Race et classe d'un personnage : nom affiché, jeton façon WoW (`KNIGHT`, `Human`) et numéro d'ArchLord.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UnitIdentity {
+    pub race_name: String,
+    pub race: String,
+    pub race_id: i64,
+    pub class_name: String,
+    pub class: String,
+    pub class_id: i64,
+}
+
+/// Ce que le joueur est seul à connaître de lui-même : argent, expérience, région, guilde.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PlayerSheet {
+    pub money: i64,
+    pub exp: u64,
+    /// Expérience du niveau courant, 0 si elle n'est pas connue.
+    pub exp_max: u64,
+    /// Nom de la région, vide s'il n'est pas connu.
+    pub zone: String,
+    /// Rang dans la guilde (texte, numéro), membres en tout et en ligne.
+    pub guild_rank: (String, i64),
+    pub guild_members: (usize, usize),
 }
 
 /// Objet de l'inventaire (paquets AgpmItem).
@@ -137,6 +171,7 @@ pub struct HostState {
     pub locale: String,
     pub in_world: bool,
     pub player: Option<UnitInfo>,
+    pub sheet: PlayerSheet,
     /// Unités en vue (hors joueur), dans l'ordre des jetons `nameplate1`, `nameplate2`…
     pub units: Vec<UnitInfo>,
     /// Cible (CID), choisie par `TargetUnit`/`/target`.
@@ -1389,6 +1424,32 @@ impl AddonManager {
         }
     }
 
+    /// Argent, expérience, région et guilde du joueur ; émet `PLAYER_MONEY`, `PLAYER_XP_UPDATE`,
+    /// `ZONE_CHANGED_NEW_AREA` et `PLAYER_GUILD_UPDATE` quand ils changent, les nouvelles valeurs déjà lisibles.
+    pub fn set_player_sheet(&self, sheet: PlayerSheet) {
+        let (money, exp, zone, guild) = {
+            let mut s = self.shared.borrow_mut();
+            if s.host.sheet == sheet {
+                return;
+            }
+            let old = std::mem::replace(&mut s.host.sheet, sheet);
+            let new = &s.host.sheet;
+            (old.money != new.money, (old.exp, old.exp_max) != (new.exp, new.exp_max), old.zone != new.zone, old.guild_rank != new.guild_rank || old.guild_members != new.guild_members)
+        };
+        if money {
+            self.fire_event("PLAYER_MONEY", &[]);
+        }
+        if exp {
+            self.fire("PLAYER_XP_UPDATE", "player");
+        }
+        if zone {
+            self.fire_event("ZONE_CHANGED_NEW_AREA", &[]);
+        }
+        if guild {
+            self.fire("PLAYER_GUILD_UPDATE", "player");
+        }
+    }
+
     /// Cible choisie par les AddOns (`TargetUnit`, `/target`), en CID.
     pub fn target_cid(&self) -> Option<i32> {
         self.shared.borrow().host.target
@@ -1926,6 +1987,7 @@ ns.frame = f
             level: Some(3),
             hp: Some(hp),
             hp_max: Some(200),
+            identity: None,
         };
         // Chef hors de vue en tête, puis le joueur.
         mgr.set_party(vec![member(9, "Chef", 150), member(1, "Moi", 100)], vec![]);

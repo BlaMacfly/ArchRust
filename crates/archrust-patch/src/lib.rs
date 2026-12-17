@@ -35,7 +35,7 @@
 //! path = "ui/click.wav"
 //! file = "sons/click.wav"           # WAV ou MP3
 //!
-//! [[shaders]]                      # déclaré, pas encore appliqué par le moteur
+//! [[shaders]]                      # shader, terrain, water, grass, nature, sky ou post ; au démarrage
 //! name = "terrain"
 //! file = "shaders/terrain.wgsl"
 //! ```

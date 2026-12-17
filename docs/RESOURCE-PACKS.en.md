@@ -176,7 +176,7 @@ client.
 | `.ean` animations | original format, through `[[files]]` | must match the model's skeleton |
 | Sounds | WAV, MP3 | OGG and FLAC not supported |
 | `ini` tables | original format, through `[[files]]` | handle with care: an inconsistent table disturbs the game |
-| `[[shaders]]` shaders | WGSL | **declared but not applied yet** by the engine |
+| `[[shaders]]` shaders | WGSL: `shader` (characters, scenery), `terrain`, `water`, `grass`, `nature`, `sky`, `post` | applied **at start-up**; same entry points, attributes and blocks as the original shader (`crates/archrust-engine/src/`), otherwise refused in the log and replaced by the next pack's, then by the engine's |
 
 Hot reloading: a pack dropped, changed or removed in `assets/` or `patches/` applies while playing
 (textures, ground, UI images, sounds); a music track already playing goes on until it next changes,

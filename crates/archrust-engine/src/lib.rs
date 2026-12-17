@@ -43,6 +43,7 @@ pub mod realmlist;
 pub mod render;
 pub mod scene;
 pub mod server_data;
+pub mod shaders;
 pub mod shadow;
 pub mod shadow_render;
 pub mod sky;

@@ -144,15 +144,15 @@ impl WorldRenderer {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, globals_layout: &wgpu::BindGroupLayout, texture_layout: &wgpu::BindGroupLayout) -> Self {
         let water_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("water"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("water.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(crate::shaders::source("water")),
         });
         let grass_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("grass"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("grass.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(crate::shaders::source("grass")),
         });
         let nature_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("nature (vagues)"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("nature.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(crate::shaders::source("nature")),
         });
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("grass uniform"),

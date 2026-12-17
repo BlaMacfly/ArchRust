@@ -365,7 +365,7 @@ impl Renderer {
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("lit"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(crate::shaders::source("shader")),
         });
         let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("globals"),
@@ -463,7 +463,7 @@ impl Renderer {
         let shadow = crate::shadow_render::ShadowRenderer::new(&device, &texture_layout);
         let terrain_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("terrain"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("terrain.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(crate::shaders::source("terrain")),
         });
         let mut terrain_entries: Vec<wgpu::BindGroupLayoutEntry> = (0..TERRAIN_STAGES as u32)
             .map(|binding| wgpu::BindGroupLayoutEntry {

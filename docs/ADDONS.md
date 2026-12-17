@@ -100,6 +100,8 @@ L'interface des AddOns n'apparaît qu'en jeu (pas sur l'écran de connexion).
 | `PLAYER_LEVEL_UP` | nouveau niveau |
 | `PLAYER_XP_UPDATE` | `player` |
 | `PLAYER_MONEY` | — |
+| `PLAYER_GUILD_UPDATE` | `player` (guilde, rang ou nombre de membres changés) |
+| `ZONE_CHANGED_NEW_AREA` | — (lire `GetZoneText()`) |
 | `CHAT_MSG_LOOT`, `CHAT_MSG_MONEY` | texte (objet ou or ramassé) |
 | `ARCHRUST_LOOT_SPAWNED` | IID, TID, quantité (objet posé au sol) |
 | `ARCHRUST_LOOT_REMOVED` | IID (objet ramassé ou disparu) |
@@ -332,10 +334,11 @@ Jetons d'unité : `player`, `target`, `nameplate1`…`nameplateN` (unités en vu
 
 | Domaine | Fonctions |
 |---|---|
-| Unités | `UnitExists`, `UnitName`, `GetUnitName`, `UnitGUID`, `UnitIsPlayer`, `UnitIsUnit`, `UnitIsDead`, `UnitHealth`, `UnitHealthMax` (plus haut observé si le serveur ne le donne pas), `UnitPower`, `UnitPowerMax`, `UnitPowerType`, `UnitLevel`, `UnitClass`, `UnitRace`, `UnitFactionGroup`, `UnitPosition` (x, y, z ArchLord), `UnitDistanceSquared`, `CheckInteractDistance`, `UnitCanAttack`, `UnitIsFriend`, `UnitReaction`, `GetPlayerFacing`, `IsPlayerMoving`, `GetPlayerMapPosition` |
+| Unités | `UnitExists`, `UnitName`, `GetUnitName`, `UnitGUID`, `UnitIsPlayer`, `UnitIsUnit`, `UnitIsDead`, `UnitHealth`, `UnitHealthMax` (plus haut observé si le serveur ne le donne pas), `UnitPower`, `UnitPowerMax`, `UnitPowerType`, `UnitLevel` (-1 : inconnu), `UnitClass`, `UnitClassBase`, `UnitRace` (joueurs en vue compris), `UnitFactionGroup`, `UnitPosition` (x, y, z ArchLord), `UnitDistanceSquared`, `CheckInteractDistance`, `UnitCanAttack`, `UnitIsEnemy`, `UnitIsFriend`, `UnitReaction` (2 hostile, 5 amical ; un joueur l'est selon les règles de combat entre joueurs), `UnitAffectingCombat`, `GetPlayerFacing`, `IsPlayerMoving`, `GetPlayerMapPosition` ; `UnitIsPlayer` est vrai pour tous les joueurs, pas seulement le sien (`UnitIsUnit(unité, "player")`) |
+| Personnage | `GetMoney`, `UnitXP`, `UnitXPMax`, `GetZoneText` (aussi `GetRealZoneText`, `GetMinimapZoneText`), `IsInGuild`, `GetGuildInfo(unité)` (nom ; rang et numéro de rang pour le joueur seulement), `GetNumGuildMembers` |
 | Cible (côté client) | `TargetUnit(unité ou nom)`, `TargetNearest`, `ClearTarget` |
 | Groupe (5 membres au plus) | `IsInGroup`, `GetNumGroupMembers` (joueur compris), `GetNumSubgroupMembers`, `UnitInParty`, `UnitIsGroupLeader`, `GetPartyInvitations()` (noms des inviteurs en attente), `InviteUnit(nom ou unité)`, `UninviteUnit`, `PromoteToLeader`, `AcceptGroup`, `DeclineGroup`, `LeaveParty`, `C_PartyInfo.InviteUnit`, `C_PartyInfo.LeaveParty` ; ces demandes passent par les commandes `/inviter`… du client |
-| Discussion | `print`, `SendChatMessage(texte, type)` (les messages tapés passent aussi par elle : accrochable), `DEFAULT_CHAT_FRAME:AddMessage`, `ChatFrame_AddMessageEventFilter(event, filtre)` (masquer ou réécrire les messages reçus), `RunMacroText("/goto …")` |
+| Discussion | `print`, `SendChatMessage(texte, type)` (les messages tapés passent aussi par elle : accrochable ; type `WHISPER` : `SendChatMessage(texte, "WHISPER", nil, nom)` ; un type inconnu n'est pas envoyé), `DEFAULT_CHAT_FRAME:AddMessage`, `ChatFrame_AddMessageEventFilter(event, filtre)` (masquer ou réécrire les messages reçus), `RunMacroText("/goto …")` |
 | Inventaire | `GetItemInfo(tid ou nom)` (ordre de WoW : nom, lien, qualité 1, niveau, niveau requis, catégorie, `""`, pile, `""`, icône, 0 ; objet du sac, sinon du catalogue ; `nil` si inconnu), `GetItemIcon(tid)` (nom de texture ou `nil`), `GetItemCount`, `C_Container.GetContainerNumSlots`, `C_Container.GetContainerItemInfo`, `ArchRust.GetInventory()` |
 | Combat | `CombatLogGetCurrentEventInfo()` → horodatage, `"SWING_DAMAGE"`/`"SPELL_HEAL"`, false, GUID source, nom source, 0, 0, GUID cible, nom cible, 0, 0, montant, PV restants |
 | Temps | `GetTime`, `GetTimePreciseSec`, `debugprofilestop`, `GetFramerate`, `C_Timer.After`, `C_Timer.NewTimer`, `C_Timer.NewTicker(période, f, n)` (`:Cancel()`, `:IsCancelled()`) |
@@ -348,7 +351,7 @@ Jetons d'unité : `player`, `target`, `nameplate1`…`nameplateN` (unités en vu
 
 | Fonction | Effet |
 |---|---|
-| `ArchRust.GetUnits()` | liste des unités en vue : `{guid, token, cid, tid, name, level, hp, hpMax, x, y, z, facing, moving}` |
+| `ArchRust.GetUnits()` | liste des unités en vue : `{guid, token, cid, tid, name, level, hp, hpMax, x, y, z, facing, moving, attackable, guild, class, className, race, raceName}` (classe et race : joueurs seulement) |
 | `ArchRust.GetUnit(unité)` / `GetNumUnits()` | une unité (même forme) / leur nombre |
 | `ArchRust.GetInventory()` | objets : `{id, tid, name, count, where = "bag"/"equipped"/"other", tab, row, col}` |
 | `ArchRust.GetItemTemplate(tid)` | modèle d'objet du client (`ItemTemplateAll.ini`), possédé ou non : `{tid, name, icon, level, type, kind, part, stack, category, server, classes, races, minSocket, maxSocket, stats}` ou `nil` (voir ci-dessous) |
